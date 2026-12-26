@@ -1,6 +1,15 @@
 result
 result-*
 __pycache__/
+*.pyc
 *.gguf
 *.weights
 *.part
+build/
+models/
+logs/
+artifacts/*.gguf
+tools/bin/
+tools/probe_vk_5500xt
+tools/display_metal_probe
+.DS_Store
