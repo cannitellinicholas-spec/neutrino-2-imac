@@ -17,7 +17,9 @@ This repository is a fork of [`danslo/neutrino2-vulkan`](https://github.com/dans
   - **Multi-turn:** **`24.26 tok/s`** (`+26.3%` over baseline `19.21`)
   - **Undrafted (`DRAFT=0`):** **`19.99–20.86 tok/s`** (`+9–14%` over baseline `18.32–18.39`)
   - **Prefill / long-context (`3/3` needle hits):** `2.2K` **`62.91` / `19.80 tok/s`** (`+33.5%` pp / `+31.6%` tg), `8.6K` **`56.50` / `11.16 tok/s`** (`+26.3%` pp / `+29.9%` tg), `14.7K` **`50.93` / `9.25 tok/s`** (`+20.1%` pp / `+10.5%` tg)
-  - **RDNA1 kernel wins:** `INKLING2_nf` **`1.52 TFLOPS`** (`1.97×–2.01×` faster), `MUL_MAT_ID_TB` **`741.1 GFLOPS`** (`+22.9%` @ `n=512`, `+15–18%` @ `n=1`)
+  - **V10 RDNA1 kernel breakthroughs (verified on `Vulkan0`, `1,349/1,349` op tests PASS):** `MUL_MAT_ID_TB` **`1.03 TFLOPS`** (`1.42×` vs V9 @ `n=512`, **`1.87×`** @ `n=32`, **`1.33×` / `199.71 us`** @ `n=1`), `INKLING2_nf` **`1.60 TFLOPS`** (`1.06–1.10×` vs V9 @ `n=512`, **`23.40 us` / `604.9 GFLOPS`** @ `n=1, b=4`), `TOP_K` **`534/534` PASS** (8-byte odd-row offsets + `intBitsToFloat` fix), `TOPK_MOE` **`694/694` PASS**, `INKLING2_nf_eora` **`4/4` PASS**.
+  - **UsualKettle coexistence & `coop-boost`:** Pure-MIT `KettleGpuGateShm` (`/kettle_gpu_gate_v1`, verified live) + `KettleCoopShm` ABI v2 (`--kettle-coop-shm /kettle_coop_n2`, default OFF) + `--profile coexist | coop-boost | ultra-safe` in `run-neutrino2-imac.sh`.
+  - *(Live end-to-end V10 `llama-server` tok/s benchmark pending VRAM release from an external `:8104` server; V9 end-to-end numbers above remain the verified full-server baseline.)*
 - **VRAM & zero-spillover proof:**
   - `49/49` compute layers + `16K` `q4_0/q4_0` KV + `222 MiB` Q4_0 draft head resident in VRAM; only `token_embd.weight` (`467.05 MiB`) is pinned to CPU (`-ot token_embd.weight=CPU`).
   - Peak server delta **`5,217.5 MiB`** (`<= 5,450 MiB` hard ceiling), **`0/0` graph reallocs**, **`0`** evictions, **`0`** texture/IOSurface/surface-buffer page-outs, **`0`** GPU recoveries.

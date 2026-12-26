@@ -1,3 +1,801 @@
+diff --git a/common/arg.cpp b/common/arg.cpp
+index 7b9db4263..39fe4e512 100644
+--- a/common/arg.cpp
++++ b/common/arg.cpp
+@@ -3693,6 +3693,33 @@ common_params_context common_params_parser_init(common_params & params, llama_ex
+             }
+         }
+     ).set_examples({LLAMA_EXAMPLE_SERVER}).set_env("LLAMA_ARG_SLOT_SAVE_PATH"));
++    add_opt(common_arg(
++        {"--kettle-coop-shm"}, "PATH",
++        "POSIX SHM path for UsualKettle Mode A GPU->CPU coop ring (ABI v2, default: disabled, zero overhead when unset)",
++        [](common_params & params, const std::string & value) {
++            params.kettle_coop_shm = value;
++        }
++    ).set_examples({LLAMA_EXAMPLE_SERVER}).set_env("LLAMA_ARG_KETTLE_COOP_SHM"));
++    add_opt(common_arg(
++        {"--kettle-coop-hb-ms"}, "N",
++        string_format("kettle-coopd heartbeat timeout in ms for Hook A fail-open fallback (0 = disabled, default: %u)",
++                      params.kettle_coop_hb_ms),
++        [](common_params & params, int value) {
++            if (value < 0 || value > 60000) {
++                throw std::invalid_argument("--kettle-coop-hb-ms must be in [0, 60000]");
++            }
++            params.kettle_coop_hb_ms = static_cast<uint32_t>(value);
++        }
++    ).set_examples({LLAMA_EXAMPLE_SERVER}).set_env("LLAMA_ARG_KETTLE_COOP_HB_MS"));
++    add_opt(common_arg(
++        {"--kettle-coop-enforce"},
++        {"--no-kettle-coop-enforce"},
++        string_format("enforce kettle-coopd Hook A frontier/vocab logit masks & draft tree pruning (default: %s)",
++                      params.kettle_coop_enforce ? "enabled" : "disabled"),
++        [](common_params & params, bool value) {
++            params.kettle_coop_enforce = value;
++        }
++    ).set_examples({LLAMA_EXAMPLE_SERVER}).set_env("LLAMA_ARG_KETTLE_COOP_ENFORCE"));
+     add_opt(common_arg(
+         {"--media-path"}, "PATH",
+         "directory for loading local media files; files can be accessed via file:// URLs using relative paths (default: disabled)",
+diff --git a/common/common.h b/common/common.h
+index e5f4fb2af..9f6e5703d 100644
+--- a/common/common.h
++++ b/common/common.h
+@@ -732,6 +732,11 @@ struct common_params {
+     bool log_json = false;
+ 
+     std::string slot_save_path;
++
++    // UsualKettle Mode A cross-model SHM cooperation (ABI v2, default OFF, zero overhead when unset)
++    std::string kettle_coop_shm     = "";
++    uint32_t    kettle_coop_hb_ms   = 50;
++    bool        kettle_coop_enforce = false;
+     std::string media_path; // path to directory for loading media files
+     bool media_allow_private_urls = false; // allow http(s) media URLs on local or private addresses
+ 
+diff --git a/common/kettle_coop_client.hpp b/common/kettle_coop_client.hpp
+new file mode 100644
+index 000000000..a237eca98
+--- /dev/null
++++ b/common/kettle_coop_client.hpp
+@@ -0,0 +1,673 @@
++#pragma once
++
++// Pure MIT license — zero external dependencies.
++// C++17 wire-compatible wait-free SHM producer client for UsualKettle Mode A
++// cross-model GPU -> CPU (kettle-coopd) cooperation.
++// Layout matches usualkettle/include/kettle/coop_ring.hpp (ABI v2, 1,221,248 B) byte-for-byte.
++
++#include <algorithm>
++#include <atomic>
++#include <chrono>
++#include <cmath>
++#include <cstddef>
++#include <cstdint>
++#include <cstring>
++#include <ctime>
++#include <new>
++#include <string>
++
++#if defined(__x86_64__) || defined(_M_X64)
++#include <immintrin.h>
++#if defined(__GNUC__) || defined(__clang__)
++#include <cpuid.h>
++#endif
++#endif
++
++#if defined(__APPLE__)
++#include <sys/sysctl.h>
++#endif
++
++#if defined(__unix__) || defined(__APPLE__)
++#include <cerrno>
++#include <fcntl.h>
++#include <sys/mman.h>
++#include <sys/stat.h>
++#include <unistd.h>
++#endif
++
++#if defined(__GNUC__) || defined(__clang__)
++#define KETTLE_COOP_LIKELY(x)   __builtin_expect(!!(x), 1)
++#define KETTLE_COOP_UNLIKELY(x) __builtin_expect(!!(x), 0)
++#else
++#define KETTLE_COOP_LIKELY(x)   (x)
++#define KETTLE_COOP_UNLIKELY(x) (x)
++#endif
++
++namespace kettle {
++namespace coop {
++
++inline constexpr uint64_t    kCoopRingMagic          = 0x4B544C434F4F5032ULL; // "KTLCOOP2"
++inline constexpr uint32_t    kCoopRingAbiVersion     = 2u;
++inline constexpr const char* kCoopRingShmName        = "/kettle_coop_n2";
++inline constexpr size_t      kMaxVocabSize           = 262144;
++inline constexpr size_t      kVocabSize              = kMaxVocabSize;
++inline constexpr size_t      kVocabMaskWords64       = (kMaxVocabSize + 63) / 64;                   // 4,096
++inline constexpr size_t      kVocabMaskBytes         = ((kVocabMaskWords64 * 8) + 127) & ~size_t(127); // 32,768
++inline constexpr size_t      kVocabMaskStrideWords64 = kVocabMaskBytes / 8;                         // 4,096
++inline constexpr size_t      kGpuRingSlots           = 256;
++inline constexpr size_t      kAssistMailboxSlots     = 8;
++inline constexpr size_t      kEClusterWorkSlots      = 16;
++inline constexpr size_t      kPrefetchResultSlots    = 8;
++inline constexpr size_t      kNumLexClasses          = 64;
++
++// Header gpu_phase_flags bits (ABI v2 compatible)
++inline constexpr uint64_t kGpuPhaseActive   = 1ULL << 0;
++inline constexpr uint64_t kGpuPhaseShutdown = 1ULL << 1;
++inline constexpr uint64_t kGpuPhaseLutReady = 1ULL << 2;
++
++// GpuStepSlot::step_flags bits (ABI v2 compatible)
++inline constexpr uint16_t kStepFlagResetSeq     = 1u << 0;
++inline constexpr uint16_t kStepFlagPythonMode   = 1u << 1;
++inline constexpr uint16_t kStepFlagJsonMode     = 1u << 2;
++inline constexpr uint16_t kStepFlagWantFullMask = 1u << 3;
++inline constexpr uint16_t kStepFlagShadowOnly   = 1u << 4;
++
++struct TokenSyntaxSummary {
++    uint8_t lex_class       = 56;
++    uint8_t flags           = 0;
++    int8_t  net_delim_delta = 0;
++    uint8_t aux_idx         = 0;
++};
++static_assert(sizeof(TokenSyntaxSummary) == 4, "TokenSyntaxSummary ABI mismatch");
++
++struct alignas(128) KettleCoopHeader {
++    // Sector 0 [0..127]: Immutable after initialization (except cpu_pid written on daemon attach)
++    uint64_t magic              = kCoopRingMagic;
++    uint32_t abi_version        = kCoopRingAbiVersion;
++    uint32_t vocab_size         = static_cast<uint32_t>(kMaxVocabSize);
++    uint64_t tsc_hz             = 0;
++    uint32_t gpu_pid            = 0;
++    uint32_t cpu_pid            = 0;
++    uint32_t ring_capacity      = static_cast<uint32_t>(kGpuRingSlots);
++    uint32_t mailbox_slots      = static_cast<uint32_t>(kAssistMailboxSlots);
++    uint32_t max_safe_draft_len = 8u;
++    uint8_t  pad_s0[84]{};
++
++    // Sector 1 [128..255]: Written ONLY by llama-server; UMONITORed by kettle-coopd P0
++    alignas(128) std::atomic<uint64_t> gpu_published_epoch{0};
++    std::atomic<uint64_t>              gpu_phase_flags{0};
++    std::atomic<uint64_t>              gpu_launch_tsc{0};
++    std::atomic<uint32_t>              expected_cuda_us{9100};
++    uint32_t                           reserved_s1 = 0;
++    uint8_t                            pad_s1[96]{};
++
++    // Sector 2 [256..383]: Written ONLY by kettle-coopd P0; probed wait-free by llama-server
++    alignas(128) std::atomic<uint64_t> cpu_ready_epoch{0};
++    std::atomic<uint64_t>              cpu_shadow_epoch{0};
++    std::atomic<uint64_t>              cpu_heartbeat_tsc{0};
++    std::atomic<uint64_t>              stats_bypass_hits{0};
++    std::atomic<uint64_t>              stats_ast_pruned_toks{0};
++    uint8_t                            pad_s2[88]{};
++
++    // Sector 3 [384..511]: Written ONLY by P0 -> 12E
++    alignas(128) std::atomic<uint64_t> ecluster_doorbell_seq{0};
++    std::atomic<uint32_t>              ecluster_active_mask{0};
++    uint32_t                           reserved_s3 = 0;
++    uint8_t                            pad_s3[112]{};
++
++    // Sector 4 [512..639]: Written ONLY by 12E Lead
++    alignas(128) std::atomic<uint64_t> ecluster_done_seq{0};
++    std::atomic<uint64_t>              stats_ecluster_jobs{0};
++    uint8_t                            pad_s4[112]{};
++};
++static_assert(sizeof(KettleCoopHeader) == 640, "KettleCoopHeader ABI mismatch");
++static_assert(alignof(KettleCoopHeader) == 128, "KettleCoopHeader align mismatch");
++
++enum class GpuEventKind : uint8_t {
++    PreVerifyLaunch = 0,
++    PostSyncBonus   = 1,
++    PrefillChunk    = 2,
++};
++
++struct alignas(128) GpuStepSlot {
++    std::atomic<uint64_t> seqlock_epoch{0};
++    uint64_t     emit_tsc        = 0;
++    uint32_t     seq_id          = 0;
++    uint32_t     kv_pos          = 0;
++    GpuEventKind event_kind      = GpuEventKind::PreVerifyLaunch;
++    uint8_t      n_committed     = 0;
++    uint8_t      n_active_draft  = 0;
++    uint8_t      n_top_cands     = 0;
++    uint16_t     schema_id       = 0;
++    uint16_t     step_flags      = 0;
++    uint32_t     committed_toks[16]{};
++    uint32_t     active_tree_toks[8]{};
++    int8_t       active_tree_parent[8]{};
++    uint32_t     frontier_top_toks[4]{};
++    float        frontier_top_logp[4]{};
++    uint32_t     split_top_toks[4]{};
++    float        split_top_logp[4]{};
++    uint8_t      split_node_idx  = 0;
++    uint8_t      pad_tail[55]{};
++};
++static_assert(sizeof(GpuStepSlot) == 256, "GpuStepSlot ABI mismatch");
++static_assert(alignof(GpuStepSlot) == 128, "GpuStepSlot align mismatch");
++
++struct CpuPreDraftBranch {
++    uint32_t trigger_bonus_tok   = 0;
++    uint8_t  trigger_accept_len  = 0;
++    uint8_t  draft_len           = 0;
++    uint8_t  source_tier         = 0;
++    uint8_t  bypass_dflash       = 0;
++    float    min_conf            = 0.0f;
++    float    branch_score        = 0.0f;
++    uint32_t draft_toks[8]{};
++    int8_t   tree_parent[8]{};
++    uint64_t tip_allowed_classes = ~0ULL;
++};
++static_assert(sizeof(CpuPreDraftBranch) == 64, "CpuPreDraftBranch ABI mismatch");
++
++struct alignas(128) CpuAssistSlot {
++    std::atomic<uint64_t> seqlock_epoch{0};
++    uint64_t ready_tsc                = 0;
++    uint32_t target_seq_id            = 0;
++    uint32_t base_kv_pos              = 0;
++    uint64_t frontier_allowed_classes = ~0ULL;
++    uint8_t  n_branches               = 0;
++    uint8_t  n_subword_patch          = 0;
++    uint8_t  patch_is_allowlist       = 0;
++    uint8_t  full_vocab_mask_buf      = 0xFFu;
++    uint32_t dflash_valid_node_mask   = 0xFFu;
++    uint32_t subword_patch_toks[16]{};
++    uint8_t  pad_hdr[24]{};
++    CpuPreDraftBranch branches[6]{};
++};
++static_assert(sizeof(CpuAssistSlot) == 512, "CpuAssistSlot ABI mismatch");
++static_assert(alignof(CpuAssistSlot) == 128, "CpuAssistSlot align mismatch");
++
++enum class EClusterJobKind : uint8_t {
++    AstSymbolLookup       = 0,
++    CodebaseRagBiEncode   = 1,
++    ToolSandboxPrefetch   = 2,
++    ToolResultPreTokenize = 3,
++};
++
++struct alignas(128) EClusterWorkSlot {
++    std::atomic<uint64_t> seqlock_seq{0};
++    uint32_t        seq_id      = 0;
++    uint16_t        schema_id   = 0;
++    EClusterJobKind job_kind    = EClusterJobKind::AstSymbolLookup;
++    uint8_t         n_toks      = 0;
++    uint32_t        query_toks[24]{};
++    char            utf8_arg[144]{};
++};
++static_assert(sizeof(EClusterWorkSlot) == 256, "EClusterWorkSlot ABI mismatch");
++
++struct alignas(128) PrefetchResultSlot {
++    std::atomic<uint64_t> seqlock_seq{0};
++    uint32_t seq_id             = 0;
++    uint16_t n_pretokenized     = 0;
++    uint8_t  sandbox_status     = 0;
++    uint8_t  n_rag_hits         = 0;
++    uint32_t rag_chunk_ids[8]{};
++    float    rag_scores[8]{};
++    uint64_t newly_in_scope_crc[16]{};
++    uint8_t  pad_res[48]{};
++    uint32_t pretokenized_bpe[960]{};
++};
++static_assert(sizeof(PrefetchResultSlot) == 4096, "PrefetchResultSlot ABI mismatch");
++
++struct alignas(128) KettleCoopShm {
++    KettleCoopHeader      hdr;                                       //       640 B [0..639]
++    GpuStepSlot           gpu_ring[kGpuRingSlots];                   //    65,536 B [640..66175]
++    CpuAssistSlot         assist_ring[kAssistMailboxSlots];          //     4,096 B [66176..70271]
++    alignas(128) uint64_t vocab_masks[2][kVocabMaskStrideWords64]{}; //    65,536 B [70272..135807]
++    EClusterWorkSlot      ecluster_work[kEClusterWorkSlots];         //     4,096 B [135808..139903]
++    PrefetchResultSlot    prefetch_results[kPrefetchResultSlots];    //    32,768 B [139904..172671]
++    alignas(128) TokenSyntaxSummary syntax_lut[kMaxVocabSize]{};     // 1,048,576 B [172672..1221247]
++};
++static_assert(sizeof(KettleCoopShm) == 1221248, "KettleCoopShm ABI mismatch (must be 1,221,248 B)");
++static_assert(alignof(KettleCoopShm) == 128, "KettleCoopShm align mismatch");
++
++struct GpuStepPayload {
++    uint64_t     emit_tsc        = 0;
++    uint32_t     seq_id          = 0;
++    uint32_t     kv_pos          = 0;
++    GpuEventKind event_kind      = GpuEventKind::PreVerifyLaunch;
++    uint8_t      n_committed     = 0;
++    uint8_t      n_active_draft  = 0;
++    uint8_t      n_top_cands     = 0;
++    uint16_t     schema_id       = 0;
++    uint16_t     step_flags      = 0;
++    uint32_t     committed_toks[16]{};
++    uint32_t     active_tree_toks[8]{};
++    int8_t       active_tree_parent[8]{};
++    uint32_t     frontier_top_toks[4]{};
++    float        frontier_top_logp[4]{};
++    uint32_t     split_top_toks[4]{};
++    float        split_top_logp[4]{};
++    uint8_t      split_node_idx  = 0;
++};
++
++struct CpuAssistPayload {
++    uint64_t          ready_tsc                = 0;
++    uint32_t          target_seq_id            = 0;
++    uint32_t          base_kv_pos              = 0;
++    uint64_t          frontier_allowed_classes = ~0ULL;
++    uint8_t           n_branches               = 0;
++    uint8_t           n_subword_patch          = 0;
++    uint8_t           patch_is_allowlist       = 0;
++    uint8_t           full_vocab_mask_buf      = 0xFFu;
++    uint32_t          dflash_valid_node_mask   = 0xFFu;
++    uint32_t          subword_patch_toks[16]{};
++    CpuPreDraftBranch branches[6]{};
++};
++
++enum class ProbeStatus : uint8_t {
++    Disabled       = 0,
++    Ok             = 1,
++    StaleHeartbeat = 2,
++    OddSeqlock     = 3,
++    EpochMiss      = 4,
++    TornRead       = 5,
++    SeqMismatch    = 6,
++};
++
++struct ProducerStats {
++    uint64_t hook_b_publishes     = 0;
++    uint64_t hook_a_probes        = 0;
++    uint64_t hook_a_hits          = 0;
++    uint64_t hook_a_misses_stale  = 0;
++    uint64_t hook_a_misses_odd    = 0;
++    uint64_t hook_a_misses_epoch  = 0;
++    uint64_t hook_a_misses_torn   = 0;
++    uint64_t hook_a_masks_applied = 0;
++    uint64_t hook_a_bypass_hits   = 0;
++    uint64_t hook_a_tree_pruned   = 0;
++};
++
++inline uint64_t read_tsc() noexcept {
++#if defined(__x86_64__) || defined(_M_X64)
++    return static_cast<uint64_t>(__rdtsc());
++#elif defined(__aarch64__) || defined(__arm64__)
++    uint64_t val = 0;
++    __asm__ volatile("mrs %0, cntvct_el0" : "=r"(val));
++    return val;
++#else
++    return static_cast<uint64_t>(
++        std::chrono::duration_cast<std::chrono::nanoseconds>(
++            std::chrono::steady_clock::now().time_since_epoch()).count());
++#endif
++}
++
++inline uint64_t detect_tsc_hz() noexcept {
++#if defined(__APPLE__) && (defined(__x86_64__) || defined(_M_X64))
++    uint64_t hz = 0;
++    size_t sz = sizeof(hz);
++    if (sysctlbyname("machdep.tsc.frequency", &hz, &sz, nullptr, 0) == 0 && hz >= 1000000ULL) {
++        return hz;
++    }
++#endif
++#if (defined(__x86_64__) || defined(_M_X64)) && (defined(__GNUC__) || defined(__clang__))
++    unsigned eax = 0, ebx = 0, ecx = 0, edx = 0;
++    if (__get_cpuid_max(0, nullptr) >= 0x15u) {
++        __get_cpuid(0x15u, &eax, &ebx, &ecx, &edx);
++        if (eax != 0u && ebx != 0u) {
++            const uint64_t crystal = (ecx != 0u) ? static_cast<uint64_t>(ecx) : 24000000ULL;
++            return (crystal * static_cast<uint64_t>(ebx)) / static_cast<uint64_t>(eax);
++        }
++    }
++    timespec t0{}, t1{};
++    clock_gettime(CLOCK_MONOTONIC, &t0);
++    const uint64_t c0 = read_tsc();
++    timespec req{0, 2000000};
++    nanosleep(&req, nullptr);
++    const uint64_t c1 = read_tsc();
++    clock_gettime(CLOCK_MONOTONIC, &t1);
++    const uint64_t ns = static_cast<uint64_t>(t1.tv_sec - t0.tv_sec) * 1000000000ULL +
++                        static_cast<uint64_t>(t1.tv_nsec - t0.tv_nsec);
++    return (ns > 0u) ? ((c1 - c0) * 1000000000ULL) / ns : 3000000000ULL;
++#elif defined(__aarch64__) || defined(__arm64__)
++    uint64_t freq = 0;
++    __asm__ volatile("mrs %0, cntfrq_el0" : "=r"(freq));
++    return (freq > 0u) ? freq : 1000000000ULL;
++#else
++    return 1000000000ULL;
++#endif
++}
++
++inline std::string normalize_shm_name(const std::string & raw) {
++    if (raw.empty()) {
++        return {};
++    }
++    std::string out = raw;
++    const std::string dev_shm = "/dev/shm/";
++    if (out.compare(0, dev_shm.size(), dev_shm) == 0) {
++        out = "/" + out.substr(dev_shm.size());
++    } else if (out[0] != '/') {
++        out = "/" + out;
++    }
++    return out;
++}
++
++class KettleCoopProducer {
++public:
++    KettleCoopProducer() = default;
++    ~KettleCoopProducer() { close(); }
++
++    KettleCoopProducer(const KettleCoopProducer &) = delete;
++    KettleCoopProducer & operator=(const KettleCoopProducer &) = delete;
++
++    bool open(const std::string & shm_path,
++              uint32_t vocab_size,
++              uint32_t hb_timeout_ms,
++              bool enforce_mask,
++              uint32_t max_safe_draft_len = 3u) noexcept {
++#if defined(__unix__) || defined(__APPLE__)
++        close();
++        const std::string norm = normalize_shm_name(shm_path);
++        if (norm.empty()) {
++            return false;
++        }
++#if defined(__APPLE__)
++        // macOS XNU PSHMNAMLEN is 31 bytes (including leading '/')
++        if (norm.size() > 31u) {
++            return false;
++        }
++#endif
++        int fd = ::shm_open(norm.c_str(), O_CREAT | O_RDWR, 0600);
++        if (fd < 0) {
++            return false;
++        }
++        struct stat st{};
++        if (::fstat(fd, &st) != 0) {
++            ::close(fd);
++            return false;
++        }
++        // XNU requirement: only ftruncate when size < sizeof(KettleCoopShm);
++        // calling ftruncate on an already-sized macOS POSIX shm segment returns EINVAL.
++        if (st.st_size < static_cast<off_t>(sizeof(KettleCoopShm))) {
++            if (::ftruncate(fd, static_cast<off_t>(sizeof(KettleCoopShm))) != 0) {
++                ::close(fd);
++                return false;
++            }
++        }
++        void * p = ::mmap(nullptr, sizeof(KettleCoopShm), PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
++        ::close(fd);
++        if (p == MAP_FAILED) {
++            return false;
++        }
++
++        auto * region = new (p) KettleCoopShm{};
++        // Write magic LAST with release fence so attaching daemons never see half-initialized Sector 0.
++        region->hdr.magic              = 0ULL;
++        region->hdr.abi_version        = kCoopRingAbiVersion;
++        region->hdr.vocab_size         = (vocab_size > 0u && vocab_size <= kMaxVocabSize)
++                                             ? vocab_size
++                                             : static_cast<uint32_t>(kMaxVocabSize);
++        tsc_hz_                        = detect_tsc_hz();
++        region->hdr.tsc_hz             = tsc_hz_;
++        region->hdr.gpu_pid            = static_cast<uint32_t>(::getpid());
++        region->hdr.cpu_pid            = 0u;
++        region->hdr.ring_capacity      = static_cast<uint32_t>(kGpuRingSlots);
++        region->hdr.mailbox_slots      = static_cast<uint32_t>(kAssistMailboxSlots);
++        region->hdr.max_safe_draft_len = std::clamp<uint32_t>(max_safe_draft_len, 1u, 8u);
++        region->hdr.gpu_phase_flags.store(kGpuPhaseActive, std::memory_order_relaxed);
++        std::atomic_thread_fence(std::memory_order_release);
++        region->hdr.magic              = kCoopRingMagic;
++        std::atomic_thread_fence(std::memory_order_release);
++
++        shm_            = region;
++        shm_name_       = norm;
++        enforce_mask_   = enforce_mask;
++        max_hb_age_tsc_ = (hb_timeout_ms > 0u)
++                              ? ((tsc_hz_ * static_cast<uint64_t>(hb_timeout_ms)) / 1000ULL)
++                              : 0ULL;
++        epoch_          = 0ULL;
++        stats_          = ProducerStats{};
++        return true;
++#else
++        (void) shm_path;
++        (void) vocab_size;
++        (void) hb_timeout_ms;
++        (void) enforce_mask;
++        (void) max_safe_draft_len;
++        return false;
++#endif
++    }
++
++    void close() noexcept {
++#if defined(__unix__) || defined(__APPLE__)
++        if (shm_ != nullptr) {
++            shm_->hdr.gpu_phase_flags.fetch_or(kGpuPhaseShutdown, std::memory_order_release);
++            ::munmap(shm_, sizeof(KettleCoopShm));
++            shm_ = nullptr;
++        }
++        if (!shm_name_.empty()) {
++            ::shm_unlink(shm_name_.c_str());
++            shm_name_.clear();
++        }
++#endif
++        epoch_ = 0ULL;
++    }
++
++    inline bool active() const noexcept { return shm_ != nullptr; }
++    inline bool enforce_mask() const noexcept { return enforce_mask_; }
++    inline const std::string & shm_name() const noexcept { return shm_name_; }
++    inline ProducerStats stats() const noexcept { return stats_; }
++    inline void record_bypass_hit() noexcept { ++stats_.hook_a_bypass_hits; }
++    inline void record_tree_pruned(uint64_t n) noexcept { stats_.hook_a_tree_pruned += n; }
++
++    inline void update_expected_cuda_us(int64_t last_us) noexcept {
++        if (KETTLE_COOP_UNLIKELY(shm_ == nullptr) || last_us <= 0) {
++            return;
++        }
++        const uint32_t clamped = static_cast<uint32_t>(
++            std::min<int64_t>(std::max<int64_t>(last_us, 100), 1000000));
++        shm_->hdr.expected_cuda_us.store(clamped, std::memory_order_relaxed);
++    }
++
++    // Hook B — Strictly O(1) wait-free seqlock publish. Zero allocs, never reads Sector 2.
++    inline uint64_t publish_step(const GpuStepPayload & p) noexcept {
++        if (KETTLE_COOP_UNLIKELY(shm_ == nullptr)) {
++            return 0ULL;
++        }
++        const uint64_t ep = ++epoch_;
++        GpuStepSlot & slot = shm_->gpu_ring[ep & (kGpuRingSlots - 1u)];
++        slot.seqlock_epoch.store((ep << 1) | 1ULL, std::memory_order_relaxed);
++        std::atomic_thread_fence(std::memory_order_release);
++
++        slot.emit_tsc       = p.emit_tsc;
++        slot.seq_id         = p.seq_id;
++        slot.kv_pos         = p.kv_pos;
++        slot.event_kind     = p.event_kind;
++        slot.n_committed    = p.n_committed;
++        slot.n_active_draft = p.n_active_draft;
++        slot.n_top_cands    = p.n_top_cands;
++        slot.schema_id      = p.schema_id;
++        slot.step_flags     = p.step_flags;
++        std::memcpy(slot.committed_toks, p.committed_toks, sizeof(slot.committed_toks));
++        std::memcpy(slot.active_tree_toks, p.active_tree_toks, sizeof(slot.active_tree_toks));
++        std::memcpy(slot.active_tree_parent, p.active_tree_parent, sizeof(slot.active_tree_parent));
++        std::memcpy(slot.frontier_top_toks, p.frontier_top_toks, sizeof(slot.frontier_top_toks));
++        std::memcpy(slot.frontier_top_logp, p.frontier_top_logp, sizeof(slot.frontier_top_logp));
++        std::memcpy(slot.split_top_toks, p.split_top_toks, sizeof(slot.split_top_toks));
++        std::memcpy(slot.split_top_logp, p.split_top_logp, sizeof(slot.split_top_logp));
++        slot.split_node_idx = p.split_node_idx;
++
++        slot.seqlock_epoch.store(ep << 1, std::memory_order_release);
++        shm_->hdr.gpu_launch_tsc.store(p.emit_tsc, std::memory_order_relaxed);
++        shm_->hdr.gpu_published_epoch.store(ep, std::memory_order_release);
++        ++stats_.hook_b_publishes;
++        return ep;
++    }
++
++    // Hook A — Strictly O(1) wait-free non-blocking probe. Zero allocs, never writes Sector 2.
++    inline ProbeStatus probe_assist(uint64_t epoch, uint32_t expected_seq_id, CpuAssistPayload & out) noexcept {
++        if (KETTLE_COOP_UNLIKELY(shm_ == nullptr || epoch == 0ULL)) {
++            return ProbeStatus::Disabled;
++        }
++        ++stats_.hook_a_probes;
++
++        if (max_hb_age_tsc_ != 0ULL) {
++            const uint64_t now = read_tsc();
++            const uint64_t hb  = shm_->hdr.cpu_heartbeat_tsc.load(std::memory_order_relaxed);
++            if (KETTLE_COOP_UNLIKELY(hb == 0ULL || (now > hb && (now - hb) > max_hb_age_tsc_))) {
++                ++stats_.hook_a_misses_stale;
++                return ProbeStatus::StaleHeartbeat;
++            }
++        }
++
++        const CpuAssistSlot & slot = shm_->assist_ring[epoch & (kAssistMailboxSlots - 1u)];
++        for (int attempt = 0; attempt < 2; ++attempt) {
++            const uint64_t s1 = slot.seqlock_epoch.load(std::memory_order_acquire);
++            if (KETTLE_COOP_UNLIKELY((s1 & 1ULL) != 0ULL)) {
++                ++stats_.hook_a_misses_odd;
++                return ProbeStatus::OddSeqlock;
++            }
++            if (KETTLE_COOP_UNLIKELY((s1 >> 1) != epoch)) {
++                ++stats_.hook_a_misses_epoch;
++                return ProbeStatus::EpochMiss;
++            }
++
++            out.ready_tsc                = slot.ready_tsc;
++            out.target_seq_id            = slot.target_seq_id;
++            out.base_kv_pos              = slot.base_kv_pos;
++            out.frontier_allowed_classes = slot.frontier_allowed_classes;
++            out.n_branches               = slot.n_branches;
++            out.n_subword_patch          = slot.n_subword_patch;
++            out.patch_is_allowlist       = slot.patch_is_allowlist;
++            out.full_vocab_mask_buf      = slot.full_vocab_mask_buf;
++            out.dflash_valid_node_mask   = slot.dflash_valid_node_mask;
++            std::memcpy(out.subword_patch_toks, slot.subword_patch_toks, sizeof(out.subword_patch_toks));
++            const uint8_t nb = (out.n_branches <= 6u) ? out.n_branches : 6u;
++            for (uint8_t i = 0; i < nb; ++i) {
++                out.branches[i] = slot.branches[i];
++            }
++
++            std::atomic_thread_fence(std::memory_order_acquire);
++            const uint64_t s2 = slot.seqlock_epoch.load(std::memory_order_relaxed);
++            if (KETTLE_COOP_LIKELY(s1 == s2)) {
++                if (KETTLE_COOP_UNLIKELY(out.n_branches > 6u || out.n_subword_patch > 16u)) {
++                    ++stats_.hook_a_misses_torn;
++                    return ProbeStatus::TornRead;
++                }
++                if (KETTLE_COOP_UNLIKELY(out.target_seq_id != expected_seq_id)) {
++                    ++stats_.hook_a_misses_epoch;
++                    return ProbeStatus::SeqMismatch;
++                }
++                ++stats_.hook_a_hits;
++                return ProbeStatus::Ok;
++            }
++        }
++        ++stats_.hook_a_misses_torn;
++        return ProbeStatus::TornRead;
++    }
++
++    // Zero-alloc fail-safe logit mask (always preserves >= 1 finite logit so softmax never NaNs).
++    inline bool apply_logit_mask(float * logits, int32_t n_vocab, const CpuAssistPayload & assist) noexcept {
++        if (!enforce_mask_ || shm_ == nullptr || logits == nullptr || n_vocab <= 0) {
++            return false;
++        }
++        const int32_t limit = std::min<int32_t>(n_vocab, static_cast<int32_t>(kMaxVocabSize));
++
++        // Fast Path 1: Explicit DAWG allowlist (<= 16 tokens)
++        if (assist.n_subword_patch > 0u && assist.patch_is_allowlist != 0u) {
++            const uint8_t np = std::min<uint8_t>(assist.n_subword_patch, 16u);
++            float saved[16]{};
++            bool  valid[16]{};
++            uint8_t n_valid = 0u;
++            for (uint8_t i = 0; i < np; ++i) {
++                const uint32_t t = assist.subword_patch_toks[i];
++                if (t < static_cast<uint32_t>(limit) && std::isfinite(logits[t])) {
++                    saved[i] = logits[t];
++                    valid[i] = true;
++                    ++n_valid;
++                }
++            }
++            if (n_valid == 0u) {
++                return false;
++            }
++            for (int32_t t = 0; t < limit; ++t) {
++                logits[t] = -INFINITY;
++            }
++            for (uint8_t i = 0; i < np; ++i) {
++                if (valid[i]) {
++                    logits[assist.subword_patch_toks[i]] = saved[i];
++                }
++            }
++            ++stats_.hook_a_masks_applied;
++            return true;
++        }
++
++        // Fast Path 2: Pre-synthesized 262,144-bit double-buffered vocab mask
++        if (assist.full_vocab_mask_buf < 2u) {
++            const uint64_t * mask = shm_->vocab_masks[assist.full_vocab_mask_buf];
++            int32_t best_idx  = -1;
++            float   best_val  = -INFINITY;
++            int32_t n_allowed = 0;
++            for (int32_t t = 0; t < limit; ++t) {
++                const float v = logits[t];
++                if (v > best_val) {
++                    best_val = v;
++                    best_idx = t;
++                }
++                const bool ok = ((mask[static_cast<size_t>(t) >> 6] >> (static_cast<unsigned>(t) & 63u)) & 1ULL) != 0ULL;
++                if (ok && std::isfinite(v)) {
++                    ++n_allowed;
++                } else {
++                    logits[t] = -INFINITY;
++                }
++            }
++            if (n_allowed == 0 && best_idx >= 0) {
++                logits[best_idx] = best_val;
++                return false;
++            }
++            ++stats_.hook_a_masks_applied;
++            return true;
++        }
++
++        // Fast Path 3: 64-class syntax LUT filter
++        if (assist.frontier_allowed_classes != ~0ULL) {
++            const TokenSyntaxSummary * lut = shm_->syntax_lut;
++            const uint64_t allowed = assist.frontier_allowed_classes;
++            int32_t best_idx  = -1;
++            float   best_val  = -INFINITY;
++            int32_t n_allowed = 0;
++            for (int32_t t = 0; t < limit; ++t) {
++                const float v = logits[t];
++                if (v > best_val) {
++                    best_val = v;
++                    best_idx = t;
++                }
++                const uint8_t cls = lut[t].lex_class;
++                const bool ok = (cls < kNumLexClasses) && (((allowed >> cls) & 1ULL) != 0ULL);
++                if (ok && std::isfinite(v)) {
++                    ++n_allowed;
++                } else {
++                    logits[t] = -INFINITY;
++                }
++            }
++            if (n_allowed == 0 && best_idx >= 0) {
++                logits[best_idx] = best_val;
++                return false;
++            }
++            ++stats_.hook_a_masks_applied;
++            return true;
++        }
++
++        return false;
++    }
++
++private:
++    KettleCoopShm * shm_            = nullptr;
++    std::string     shm_name_;
++    uint64_t        tsc_hz_         = 3000000000ULL;
++    uint64_t        max_hb_age_tsc_ = 0ULL;
++    uint64_t        epoch_          = 0ULL;
++    bool            enforce_mask_   = false;
++    ProducerStats   stats_{};
++};
++
++} // namespace coop
++} // namespace kettle
+diff --git a/common/speculative.cpp b/common/speculative.cpp
+index db54aef53..abcc13823 100644
+--- a/common/speculative.cpp
++++ b/common/speculative.cpp
+@@ -1404,7 +1404,7 @@ struct common_speculative_impl_draft_dspark final : public common_speculative_im
+         }
+ 
+         if (has_markov_context) {
+-            ctx_rows = (size_t) block_size + 1;
++            ctx_rows = std::max<size_t>((size_t) block_size, 7u) + 1;
+             ctx_embd.resize((size_t) n_seq * ctx_rows * (size_t) n_embd_dec);
+             ctx_pos.assign((size_t) n_seq * ctx_rows, -1);
+             block_state.reserve((size_t) n_seq * block_size * n_embd_dec);
+@@ -1427,9 +1427,11 @@ struct common_speculative_impl_draft_dspark final : public common_speculative_im
+ 
+         // anchor-first DSpark yields a full block_size draft tokens
+         // the context state is read back from h_nextn at every injected row
++        // Neutrino-2 (has_markov_context) reads draws/tokens directly from t_h_nextn, so disable backend_sampling
++        // to avoid the redundant 200K-vocab ggml_pad logits_t buffer (~49.6 MiB VRAM at ub_d=64) and odd-row TOP_K splits.
+         init({
+             /* .n_draft_max      = */ sample_from_anchor ? block_size : block_size - 1,
+-            /* .backend_sampling = */ true,
++            /* .backend_sampling = */ !has_markov_context,
+             /* .dev_features     = */ true,
+             /* .nextn_masked     = */ !has_markov_context,
+         });
+@@ -1571,25 +1573,29 @@ public:
+             // bonus-anchor drafts read the mask positions only, like DFlash
+             const int32_t i_draft_beg = sample_from_anchor ? 0 : 1;
+ 
+-            if (sampled[seq_id]) {
++            if (sampled[seq_id] || has_markov_context) {
+                 // the tokens the graph drew, and the distribution q each one was drawn from
+                 const float * draws = llama_get_embeddings_nextn(ctx_dft);
+                 GGML_ASSERT(draws && "DSpark draws missing from h_nextn");
+                 for (int32_t i = i_draft_beg; i < n_block_tokens; ++i) {
+                     const float * row = draws + (size_t) (beg + i) * n_embd_dec;
+-                    const int32_t n_cand = (int32_t) row[1];
+-
+-                    auto & q = dp.result_q->emplace_back();
+-                    q.reserve(n_cand);
+-                    for (int32_t k = 0; k < n_cand; ++k) {
+-                        const float p = row[2 + n_cand + k];
+-                        q.push_back({ (llama_token) row[2 + k], std::log(p), p });
++                    if (sampled[seq_id]) {
++                        const int32_t n_cand = (int32_t) row[1];
++
++                        auto & q = dp.result_q->emplace_back();
++                        q.reserve(n_cand);
++                        for (int32_t k = 0; k < n_cand; ++k) {
++                            const float p = row[2 + n_cand + k];
++                            q.push_back({ (llama_token) row[2 + k], std::log(p), p });
++                        }
+                     }
+                     result.push_back((llama_token) row[0]);
+                 }
+                 if (result.size() < (size_t) params.n_min) {
+                     result.clear();
+-                    dp.result_q->clear();
++                    if (sampled[seq_id]) {
++                        dp.result_q->clear();
++                    }
+                 }
+                 continue;
+             }
 diff --git a/ggml/include/ggml-rpc.h b/ggml/include/ggml-rpc.h
 index 998cdfe32..04fe40b5f 100644
 --- a/ggml/include/ggml-rpc.h
@@ -76,7 +874,7 @@ index 815488f88..a56a25eaa 100644
                  split_state = handle_ssm_conv(src_ss);
              } break;
 diff --git a/ggml/src/ggml-cpu/ggml-cpu.c b/ggml/src/ggml-cpu/ggml-cpu.c
-index 56943f0cd..094cb9f91 100644
+index 56943f0cd..91cc4f6bf 100644
 --- a/ggml/src/ggml-cpu/ggml-cpu.c
 +++ b/ggml/src/ggml-cpu/ggml-cpu.c
 @@ -2028,6 +2028,10 @@ static void ggml_compute_forward(struct ggml_compute_params * params, struct ggm
@@ -98,7 +896,74 @@ index 56943f0cd..094cb9f91 100644
          case GGML_OP_SSM_CONV:
          case GGML_OP_SSM_SCAN:
          case GGML_OP_LIGHTNING_INDEXER:
-@@ -3087,6 +3092,10 @@ struct ggml_cplan ggml_graph_plan(
+@@ -2759,38 +2764,49 @@ static bool ggml_thread_apply_priority(int32_t prio) {
+ }
+ 
+ #elif defined(__APPLE__)
++#include <mach/mach.h>
++#include <mach/thread_act.h>
++#include <mach/thread_policy.h>
++#include <pthread/qos.h>
+ #include <sys/types.h>
+ #include <sys/resource.h>
+ 
+ static bool ggml_thread_apply_affinity(const bool * mask) {
+-    // Not supported on Apple platforms
+-    UNUSED(mask);
++    int first_cpu = -1;
++    for (uint32_t i = 0; i < GGML_MAX_N_THREADS; i++) {
++        if (mask[i]) { first_cpu = (int) i; break; }
++    }
++    if (first_cpu >= 0) {
++        thread_affinity_policy_data_t pol = { (integer_t)(0x200 + first_cpu) };
++        (void)thread_policy_set(pthread_mach_thread_np(pthread_self()),
++                                THREAD_AFFINITY_POLICY, (thread_policy_t)&pol,
++                                THREAD_AFFINITY_POLICY_COUNT);
++    }
+     return true;
+ }
+ 
+ static bool ggml_thread_apply_priority(int32_t prio) {
+-    struct sched_param p;
+-    int32_t policy = SCHED_OTHER;
+-    switch (prio) {
+-        // TODO: there seems to be no way to set lower prio on Apple platforms
+-        case GGML_SCHED_PRIO_LOW:      policy = SCHED_OTHER; p.sched_priority = 0;  break;
+-        case GGML_SCHED_PRIO_NORMAL:   policy = SCHED_OTHER; p.sched_priority = 0;  break;
+-        case GGML_SCHED_PRIO_MEDIUM:   policy = SCHED_FIFO;  p.sched_priority = 40; break;
+-        case GGML_SCHED_PRIO_HIGH:     policy = SCHED_FIFO;  p.sched_priority = 80; break;
+-        case GGML_SCHED_PRIO_REALTIME: policy = SCHED_FIFO;  p.sched_priority = 90; break;
++    if (prio == GGML_SCHED_PRIO_LOW) {
++        // Coexistence tier: Mach pri 8, never throttles GGUF mmap disk I/O
++        (void)pthread_set_qos_class_self_np(QOS_CLASS_UTILITY, -12);
++        (void)setiopolicy_np(IOPOL_TYPE_DISK, IOPOL_SCOPE_THREAD, IOPOL_DEFAULT);
++        return true;
+     }
+-
+     if (prio == GGML_SCHED_PRIO_NORMAL) {
+-        // Keep inherited policy/priority
+         return true;
+     }
+-
+-    int32_t err = pthread_setschedparam(pthread_self(), policy, &p);
++    if (prio == GGML_SCHED_PRIO_MEDIUM || prio == GGML_SCHED_PRIO_HIGH) {
++        // Interactive GPU host submission tier: Mach pri 47
++        (void)pthread_set_qos_class_self_np(QOS_CLASS_USER_INTERACTIVE, 0);
++        return true;
++    }
++    struct sched_param p;
++    p.sched_priority = 90;
++    int32_t err = pthread_setschedparam(pthread_self(), SCHED_FIFO, &p);
+     if (err != 0) {
+-        fprintf(stderr, "warn: failed to set thread priority %d : %s (%d)\n", prio, strerror(err), err);
++        (void)pthread_set_qos_class_self_np(QOS_CLASS_USER_INTERACTIVE, 0);
+         return false;
+     }
+-
+     return true;
+ }
+ 
+@@ -3087,6 +3103,10 @@ struct ggml_cplan ggml_graph_plan(
                      {
                          cur = ggml_type_size(GGML_TYPE_F32) * node->ne[0] * n_tasks;
                      } break;
@@ -123,7 +988,7 @@ index c251c6b7e..627ccf7ac 100644
              ggml_backend_cpu_is_extra_buffer_type(op->src[i]->buffer->buft)) {
              auto * buf_extra = (ggml::cpu::extra_buffer_type *) op->src[i]->buffer->buft->context;
 diff --git a/ggml/src/ggml-cpu/ops.cpp b/ggml/src/ggml-cpu/ops.cpp
-index d960e94c4..575ae6c83 100644
+index d960e94c4..b5ec6dca0 100644
 --- a/ggml/src/ggml-cpu/ops.cpp
 +++ b/ggml/src/ggml-cpu/ops.cpp
 @@ -10076,6 +10076,142 @@ void ggml_compute_forward_flash_attn_back(
@@ -269,7 +1134,7 @@ index d960e94c4..575ae6c83 100644
  // ggml_compute_forward_ssm_conv
  
  static void ggml_compute_forward_ssm_conv_f32(
-@@ -12242,6 +12378,331 @@ static void ggml_compute_forward_internal_saxpy(
+@@ -12242,6 +12378,332 @@ static void ggml_compute_forward_internal_saxpy(
      }
  }
  
@@ -389,8 +1254,8 @@ index d960e94c4..575ae6c83 100644
 +    }
 +}
 +
-+// inkling2: rotate vectors as ggml_mul_mat_id_tb does and quantize them to int8. src: x [n, n_tokens], sign [n], q.
-+// dst is I32 [n/128 + n/4, n_tokens]: a scale (as float) per 128 values, then the values
++// inkling2: rotate vectors as ggml_mul_mat_id_tb does. src: x [n, n_tokens], sign [n], q.
++// dst is F32 [16 + n, n_tokens]: 128 times the sum of the values and 15 unused ones, then the values
 +static void ggml_compute_forward_inkling2_rot(
 +        const ggml_compute_params * params,
 +        ggml_tensor * dst) {
@@ -399,23 +1264,14 @@ index d960e94c4..575ae6c83 100644
 +    const int64_t n   = x->ne[0];
 +    const int64_t n_t = x->ne[1];
 +
-+    std::vector<float> y(n);
 +    for (int64_t t = n_t*params->ith/params->nth; t < n_t*(params->ith + 1)/params->nth; ++t) {
-+        ggml_tb_rotate((const float *) x->data + t*n, (const float *) dst->src[1]->data, (const float *) q->data, q->ne[0], n/q->ne[0], y.data());
++        float * y = (float *) dst->data + t*dst->ne[0];
++        ggml_tb_rotate((const float *) x->data + t*n, (const float *) dst->src[1]->data, (const float *) q->data, q->ne[0], n/q->ne[0], y + 16);
 +
-+        float  * scales = (float *) dst->data + t*dst->ne[0];
-+        int8_t * values = (int8_t *) (scales + n/128);
-+        for (int64_t i = 0; i < n; i += 128) {
-+            float peak = 0.0f;
-+            for (int64_t j = i; j < i + 128; ++j) {
-+                peak = std::max(peak, fabsf(y[j]));
-+            }
-+            const float inv = peak > 0.0f ? 127.0f/peak : 0.0f;
-+            scales[i/128] = peak/127.0f;
-+            for (int64_t j = i; j < i + 128; ++j) {
-+                values[j] = (int8_t) nearbyintf(y[j]*inv);
-+            }
-+        }
++        float sum = 0.0f;
++        ggml_vec_sum_f32(n, &sum, y + 16);
++        std::fill(y, y + 16, 0.0f);
++        y[0] = 128.0f*sum;
 +    }
 +}
 +
@@ -424,17 +1280,19 @@ index d960e94c4..575ae6c83 100644
 +//         of each row, then the codes. 32 codes take `bits` words, first code in the lowest bits. The words of the 32
 +//         rows are interleaved
 +// - table I32 [1347]: the int8 values of each pair of codes, for 3, 4 and 5 bits, then a factor (as float) for each
-+// - y     I32, see above
++// - y     F32, see above
++// - optional: a F16 [rank, n_rows] and t F32 [rank, n_tokens], adds a*t
 +static void ggml_compute_forward_inkling2_nf(
 +        const ggml_compute_params * params,
 +        ggml_tensor * dst) {
 +    const ggml_tensor * data = dst->src[0];
 +    const ggml_tensor * y    = dst->src[2];
++    const ggml_tensor * a    = dst->src[3];
 +
 +    const int64_t n_words  = data->ne[0];
 +    const int64_t n_groups = data->ne[1];
 +    const int64_t n_rows   = dst->ne[0];
-+    const int64_t n_cols   = y->ne[0]*128/33;
++    const int64_t n_cols   = y->ne[0] - 16;
 +    const int64_t group    = n_cols/n_groups;
 +    const int64_t bits     = (n_words - 16)/group;
 +    GGML_ASSERT(bits >= 3 && bits <= 5 && n_rows <= data->ne[2]*32);
@@ -450,7 +1308,7 @@ index d960e94c4..575ae6c83 100644
 +            const uint32_t * words = (const uint32_t *) data->data + (r/32*n_groups + g)*n_words;
 +            const float      scale = GGML_CPU_FP16_TO_FP32(((const ggml_fp16_t *) words)[r%32]);
 +
-+            int8_t w[128];
++            float w[128];
 +            for (int64_t i = 0; i < group; i += 2) {
 +                const int64_t pos = i*bits;
 +                uint64_t code = words[16 + pos/32*32 + r%32];
@@ -462,13 +1320,21 @@ index d960e94c4..575ae6c83 100644
 +                w[i + 1] = (int8_t) (pair >> 8);
 +            }
 +            for (int64_t t = 0; t < dst->ne[1]; ++t) {
-+                const float  * scales = (const float *) y->data + t*y->ne[0];
-+                const int8_t * values = (const int8_t *) (scales + n_cols/128) + g*group;
-+                int32_t sum = 0;
-+                for (int64_t i = 0; i < group; ++i) {
-+                    sum += w[i]*values[i];
++                float sum = 0.0f;
++                ggml_vec_dot_f32(group, &sum, 0, w, 0, (const float *) y->data + t*y->ne[0] + 16 + g*group, 0, 1);
++                ((float *) dst->data)[t*n_rows + r] += sum*scale*norm;
++            }
++        }
++        if (a) {
++            const int64_t       rank  = a->ne[0];
++            const ggml_fp16_t * a_row = (const ggml_fp16_t *) a->data + r*rank;
++            for (int64_t t = 0; t < dst->ne[1]; ++t) {
++                const float * v = (const float *) dst->src[4]->data + t*rank;
++                float sum = 0.0f;
++                for (int64_t i = 0; i < rank; ++i) {
++                    sum += GGML_CPU_FP16_TO_FP32(a_row[i])*v[i];
 +                }
-+                ((float *) dst->data)[t*n_rows + r] += sum*scale*scales[g*group/128]*norm;
++                ((float *) dst->data)[t*n_rows + r] += sum;
 +            }
 +        }
 +    }
@@ -601,7 +1467,7 @@ index d960e94c4..575ae6c83 100644
  typedef void (*ggml_internal_op_fun)(const ggml_compute_params * params, ggml_tensor * dst);
  
  static const struct {
-@@ -12249,6 +12710,17 @@ static const struct {
+@@ -12249,6 +12711,17 @@ static const struct {
      ggml_internal_op_fun fun;
  } ggml_internal_ops[] = {
      { "ggml_internal_saxpy", ggml_compute_forward_internal_saxpy },
@@ -663,7 +1529,7 @@ index 4941d47a6..9ecb267d6 100644
  void ggml_vk_cmd_label_begin(vk::CommandBuffer buf, const char * name);
  void ggml_vk_ctx_end(vk_context& ctx);
 diff --git a/ggml/src/ggml-vulkan/ggml-vulkan-push-constants.h b/ggml/src/ggml-vulkan/ggml-vulkan-push-constants.h
-index d3d2d0dba..9f178d8fd 100644
+index d3d2d0dba..06a48e917 100644
 --- a/ggml/src/ggml-vulkan/ggml-vulkan-push-constants.h
 +++ b/ggml/src/ggml-vulkan/ggml-vulkan-push-constants.h
 @@ -304,6 +304,32 @@ struct vk_op_count_experts_push_constants {
@@ -699,8 +1565,26 @@ index d3d2d0dba..9f178d8fd 100644
  struct vk_op_glu_push_constants {
      uint32_t N;
      uint32_t ne00;
+@@ -644,6 +670,8 @@ struct vk_op_topk_push_constants {
+     uint32_t nrows;
+     uint32_t first_pass;
+     uint32_t last_pass;
++    uint32_t a_offset;
++    uint32_t d_offset;
+ };
+ 
+ struct vk_op_topk_radix_push_constants {
+@@ -653,6 +681,8 @@ struct vk_op_topk_radix_push_constants {
+     uint32_t n_tps;    // QSA only
+     uint32_t n_blocks; // QSA only
+     uint32_t n_stream; // QSA only
++    uint32_t a_offset;
++    uint32_t d_offset;
+ };
+ 
+ struct vk_op_im2col_push_constants {
 diff --git a/ggml/src/ggml-vulkan/ggml-vulkan-types.h b/ggml/src/ggml-vulkan/ggml-vulkan-types.h
-index be7d5bfba..85c4aef0b 100644
+index be7d5bfba..06b0201f0 100644
 --- a/ggml/src/ggml-vulkan/ggml-vulkan-types.h
 +++ b/ggml/src/ggml-vulkan/ggml-vulkan-types.h
 @@ -725,6 +725,9 @@ static constexpr std::array<ggml_type, 9> lightning_indexer_k_types = {
@@ -713,7 +1597,7 @@ index be7d5bfba..85c4aef0b 100644
  struct vk_device_struct {
      std::recursive_mutex mutex;
      std::mutex queue_submit_mutex;
-@@ -1082,6 +1085,21 @@ struct vk_device_struct {
+@@ -1082,6 +1085,22 @@ struct vk_device_struct {
      std::map<vk_xe_fa_pipeline_state, std::pair<vk_pipeline, vk_pipeline>> pipeline_xe_fa_decode_dual_phases;
      std::map<vk_xe_fa_pipeline_state, vk_pipeline> pipeline_xe_fa_prefill;
      vk_pipeline pipeline_count_experts;
@@ -725,6 +1609,7 @@ index be7d5bfba..85c4aef0b 100644
 +    vk_pipeline pipeline_inkling2_gate;
 +    vk_pipeline pipeline_inkling2_rot[2];   // for 2304 and 3072 columns
 +    vk_pipeline pipeline_inkling2_nf[3][6]; // for 3, 4 and 5 bits, see inkling2_nf_sizes
++    vk_pipeline pipeline_inkling2_nf_eora[3][6]; // with a low-rank correction
 +    vk_pipeline pipeline_inkling2_unsort;
 +    vk_pipeline pipeline_inkling2_bias;
 +    vk_pipeline pipeline_inkling2_clip;
@@ -736,18 +1621,41 @@ index be7d5bfba..85c4aef0b 100644
      // [2] is for whether to take n_experts from spec constant (0) or push constant (1)
      vk_pipeline pipeline_topk_moe[num_topk_moe_pipelines][2];
 diff --git a/ggml/src/ggml-vulkan/ggml-vulkan.cpp b/ggml/src/ggml-vulkan/ggml-vulkan.cpp
-index f0b5442b4..4ba072198 100644
+index f0b5442b4..c82939ff1 100644
 --- a/ggml/src/ggml-vulkan/ggml-vulkan.cpp
 +++ b/ggml/src/ggml-vulkan/ggml-vulkan.cpp
-@@ -1,4 +1,7 @@
+@@ -1,4 +1,8 @@
  #include "ggml-vulkan-common.h"
++#include "kettle_vk_gate_macos.hpp"
 +#if defined(__APPLE__)
 +#include "macos_amd_vram_helper.h"
 +#endif
  
  #define GGML_COMMON_DECL_CPP
  #define GGML_COMMON_IMPL_CPP
-@@ -1281,6 +1284,10 @@ static vk_fa_tuning_params get_fa_tuning_params_scalar(const vk_device& device,
+@@ -215,6 +219,13 @@ uint64_t ggml_vk_get_node_flops(const ggml_tensor * node) {
+         const uint64_t batch = node->ne[2] * node->ne[3];
+         return m * n * (k + (k - 1)) * batch;
+     }
++    if (node->op == GGML_OP_MUL_MAT_ID_TB) {
++        const uint64_t m      = node->ne[0];
++        const uint64_t n_used = node->ne[1];
++        const uint64_t n_tok  = node->ne[2];
++        const uint64_t k      = node->src[3]->ne[0];
++        return 2ull * m * n_used * n_tok * k;
++    }
+     if (node->op == GGML_OP_CONV_2D || node->op == GGML_OP_CONV_TRANSPOSE_2D) {
+         const ggml_tensor * knl = node->src[0];
+         const uint64_t Cout  = node->ne[2];
+@@ -388,6 +399,7 @@ void ggml_vk_wait_for_fence(ggml_backend_vk_context * ctx) {
+         }
+     }
+     ctx->device->device.resetFences({ ctx->fence });
++    ggml_vk_kettle_gate::Producer::instance().on_fence_wait_complete();
+ }
+ 
+ static bool ggml_vk_strip_decode_vector(const uint32_t * code, size_t word_count, std::vector<uint32_t> & out) {
+@@ -1281,10 +1293,16 @@ static vk_fa_tuning_params get_fa_tuning_params_scalar(const vk_device& device,
          result.subgroup_size = device->subgroup_size;
      }
  
@@ -758,7 +1666,25 @@ index f0b5442b4..4ba072198 100644
      // Row split splits the workgroup so that synchronization only has to happen within subgroups, which avoids barriers
      uint32_t row_split_max_hsk = 64;
      if (device->vendor_id == VK_VENDOR_ID_AMD && device->architecture != AMD_GCN && !device->uma) {
-@@ -1508,8 +1515,10 @@ static constexpr uint32_t FA_FLAG_BIAS_STAGE = 256;
+-        row_split_max_hsk = n_rows <= 8 ? 64 : 128;
++        // RDNA1 (Navi 14 / MoltenVK) spills VGPRs catastrophically at Br=8, row_split=1, hsk>=128 (KV>=1024).
++        // Keep row_split_max_hsk = 64 on MoltenVK AMD so row_split=4 activates for hsk>=128 (4x lower VGPRs/lane).
++        row_split_max_hsk = (n_rows <= 8 || device->driver_id == vk::DriverId::eMoltenvk) ? 64 : 128;
+     }
+     result.row_split = (n_rows < 4 || hsk <= row_split_max_hsk) ? 1 : 4;
+ 
+@@ -1335,7 +1353,9 @@ static vk_fa_tuning_params get_fa_tuning_params_scalar(const vk_device& device,
+     // On AMD RDNA, for small head sizes and big batch size the shader uses few registers, so too many subgroups get scheduled
+     // at once and end up thrashing the cache. Fix this by setting a large (unused) shmem buffer that reduces occupancy.
+     // This targets an occupancy of 4 subgroups per SIMD.
+-    if (device->vendor_id == VK_VENDOR_ID_AMD && device->properties.limits.maxComputeSharedMemorySize == 65536) {
++    // Skip the RDNA2-guessed 30 KiB occupancy-limiting shmem pad on MoltenVK RDNA1 (cuts WGP occupancy unnecessarily).
++    if (device->vendor_id == VK_VENDOR_ID_AMD && device->driver_id != vk::DriverId::eMoltenvk &&
++        device->properties.limits.maxComputeSharedMemorySize == 65536) {
+         if (device->architecture != AMD_GCN && n_rows >= 64 && hsk <= 128) {
+             // 30kb target for hsk > 64, 26kb for <= 64 due to smaller workgroup size
+             // Values are guessed, tested on RDNA2
+@@ -1508,8 +1528,10 @@ static constexpr uint32_t FA_FLAG_BIAS_STAGE = 256;
  vk_fa_pipeline_state get_fa_pipeline_state(const vk_device& device, const vk_fa_tuning_params& params, uint32_t hsk, uint32_t hsv, bool aligned, bool f32acc,
                                                    bool use_mask, bool use_mask_opt, bool use_logit_softcap, bool use_sparse, bool use_kv_rows, ggml_type k_type, ggml_type v_type,
                                                    uint32_t bias_bins, uint32_t gqa_tok) {
@@ -771,7 +1697,7 @@ index f0b5442b4..4ba072198 100644
  
      uint32_t flags = (use_mask_opt      ? 1 : 0) |
                       (use_mask          ? 2 : 0) |
-@@ -3716,6 +3725,7 @@ void ggml_vk_load_shaders(vk_device& device, vk_pipeline requested) {
+@@ -3716,6 +3738,7 @@ void ggml_vk_load_shaders(vk_device& device, vk_pipeline requested) {
      ggml_vk_create_pipeline(device, device->pipeline_dequant[GGML_TYPE_Q1_0], "dequant_q1_0", dequant_q1_0_len, dequant_q1_0_data, "main", 2, 5 * sizeof(uint32_t), {256 * 8, 1, 1}, {}, 1);
      ggml_vk_create_pipeline(device, device->pipeline_dequant[GGML_TYPE_Q2_0], "dequant_q2_0", dequant_q2_0_len, dequant_q2_0_data, "main", 2, 5 * sizeof(uint32_t), {256 * 4, 1, 1}, {}, 1);
      ggml_vk_create_pipeline(device, device->pipeline_dequant[GGML_TYPE_Q4_0], "dequant_q4_0", dequant_q4_0_len, dequant_q4_0_data, "main", 2, 5 * sizeof(uint32_t), {256 * 16, 1, 1}, {}, 1);
@@ -779,36 +1705,34 @@ index f0b5442b4..4ba072198 100644
      ggml_vk_create_pipeline(device, device->pipeline_dequant[GGML_TYPE_Q4_1], "dequant_q4_1", dequant_q4_1_len, dequant_q4_1_data, "main", 2, 5 * sizeof(uint32_t), {256 * 16, 1, 1}, {}, 1);
      ggml_vk_create_pipeline(device, device->pipeline_dequant[GGML_TYPE_Q5_0], "dequant_q5_0", dequant_q5_0_len, dequant_q5_0_data, "main", 2, 5 * sizeof(uint32_t), {256 * 16, 1, 1}, {}, 1);
      ggml_vk_create_pipeline(device, device->pipeline_dequant[GGML_TYPE_Q5_1], "dequant_q5_1", dequant_q5_1_len, dequant_q5_1_data, "main", 2, 5 * sizeof(uint32_t), {256 * 16, 1, 1}, {}, 1);
-@@ -4554,6 +4564,84 @@ void ggml_vk_load_shaders(vk_device& device, vk_pipeline requested) {
+@@ -4554,6 +4577,78 @@ void ggml_vk_load_shaders(vk_device& device, vk_pipeline requested) {
      }
  #endif
  
 +    {
++        // Opus V10: pure f32 data_y + bias-128 codebook (never use _dot / as_type<char4> on MoltenVK AMD!)
 +        const void * tb_spv_data = mul_mat_id_tb_data;
 +        size_t       tb_spv_len  = mul_mat_id_tb_len;
-+#if defined(GGML_VULKAN_INTEGER_DOT_GLSLC_SUPPORT)
-+        if (device->integer_dot_product && device->integer_dot_signed) {
-+            tb_spv_data = mul_mat_id_tb_dot_data;
-+            tb_spv_len  = mul_mat_id_tb_dot_len;
-+        }
-+#endif
-+        // For one vector the threads mostly wait for the matrix data, so the tiles of a row are read in parallel
 +        const bool     tb_can_split = device->subgroup_basic && device->subgroup_require_full_support && device->subgroup_size <= 64;
 +        const uint32_t tb_rows      = 64;
++        const uint32_t rot_wg       = 256;
 +        for (uint32_t i = 0; i < 3; ++i) {
-+            ggml_vk_create_pipeline(device, device->pipeline_mul_mat_id_tb_rot[i], "mul_mat_id_tb_rot", mul_mat_id_tb_rot_len, mul_mat_id_tb_rot_data, "main", 4, sizeof(vk_op_mul_mat_id_tb_rot_push_constants), {1, 1, 1}, {576u << i}, 1, true);
++            // V10 rot spec constants: {N, NQ, HEAD=16, WG=256}
++            ggml_vk_create_pipeline(device, device->pipeline_mul_mat_id_tb_rot[i], "mul_mat_id_tb_rot", mul_mat_id_tb_rot_len, mul_mat_id_tb_rot_data, "main", 4, sizeof(vk_op_mul_mat_id_tb_rot_push_constants), {1, 1, 1}, {576u << i, 9, 16, rot_wg}, 1, true);
 +
 +            if (device->subgroup_basic) {
 +                const uint32_t split = tb_can_split ? 1u << i : 1;
-+                ggml_vk_create_pipeline(device, device->pipeline_mul_mat_id_tb[i], "mul_mat_id_tb", tb_spv_len, tb_spv_data, "main", 8, sizeof(vk_op_mul_mat_id_tb_push_constants), {tb_rows, 1, 1}, {split, 1, 0, split*tb_rows, 1}, 1, true, split > 1, split > 1 ? device->subgroup_size : 0);
++                // V10 tb spec constants: {SPLIT, NV, GROUPED, WG_SIZE, BLOCK, ROWS}
++                ggml_vk_create_pipeline(device, device->pipeline_mul_mat_id_tb[i], "mul_mat_id_tb", tb_spv_len, tb_spv_data, "main", 8, sizeof(vk_op_mul_mat_id_tb_push_constants), {tb_rows, 1, 1}, {split, 1, 0, split*tb_rows, 1, tb_rows}, 1, true, split > 1, split > 1 ? device->subgroup_size : 0);
 +
 +                // for a few tokens, most matrices have a single vector — cap split at 2 (measured +2.65% geomean vs 4 on RDNA1)
 +                const uint32_t split_few = std::min(split, 2u);
-+                ggml_vk_create_pipeline(device, device->pipeline_mul_mat_id_tb_few[i], "mul_mat_id_tb_few", tb_spv_len, tb_spv_data, "main", 8, sizeof(vk_op_mul_mat_id_tb_push_constants), {tb_rows, 1, 1}, {split_few, GGML_VK_TB_GROUP_FEW, 1, split_few*tb_rows, 1}, 1, true, split_few > 1, split_few > 1 ? device->subgroup_size : 0);
++                ggml_vk_create_pipeline(device, device->pipeline_mul_mat_id_tb_few[i], "mul_mat_id_tb_few", tb_spv_len, tb_spv_data, "main", 8, sizeof(vk_op_mul_mat_id_tb_push_constants), {tb_rows, 1, 1}, {split_few, GGML_VK_TB_GROUP_FEW, 1, split_few*tb_rows, 1, tb_rows}, 1, true, split_few > 1, split_few > 1 ? device->subgroup_size : 0);
 +            }
 +        }
 +        if (device->subgroup_basic) {
-+            ggml_vk_create_pipeline(device, device->pipeline_mul_mat_id_tb_grouped, "mul_mat_id_tb_grouped", tb_spv_len, tb_spv_data, "main", 8, sizeof(vk_op_mul_mat_id_tb_push_constants), {tb_rows, 1, 1}, {1, GGML_VK_TB_GROUP, 1, tb_rows, 8}, 1, true);
++            // V10 grouped: BLOCK=4 (was 8) cuts wasted slots at n=31..32 by ~38%
++            ggml_vk_create_pipeline(device, device->pipeline_mul_mat_id_tb_grouped, "mul_mat_id_tb_grouped", tb_spv_len, tb_spv_data, "main", 8, sizeof(vk_op_mul_mat_id_tb_push_constants), {tb_rows, 1, 1}, {1, GGML_VK_TB_GROUP, 1, tb_rows, 4, tb_rows}, 1, true);
 +        }
 +    }
 +
@@ -835,16 +1759,9 @@ index f0b5442b4..4ba072198 100644
 +    ggml_vk_create_pipeline(device, device->pipeline_inkling2_unsort, "inkling2_unsort", inkling2_unsort_len, inkling2_unsort_data, "main", 6, sizeof(vk_op_inkling2_push_constants), {256, 1, 1}, {}, 1, true);
 +
 +    {
-+        const void * nf_spv_data = inkling2_nf_data;
-+        size_t       nf_spv_len  = inkling2_nf_len;
-+#if defined(GGML_VULKAN_INTEGER_DOT_GLSLC_SUPPORT)
-+        if (device->integer_dot_product && device->integer_dot_signed) {
-+            nf_spv_data = inkling2_nf_dot_data;
-+            nf_spv_len  = inkling2_nf_dot_len;
-+        }
-+#endif
-+        ggml_vk_create_pipeline(device, device->pipeline_inkling2_rot[0], "inkling2_rot", mul_mat_id_tb_rot_len, mul_mat_id_tb_rot_data, "main", 4, sizeof(vk_op_mul_mat_id_tb_rot_push_constants), {1, 1, 1}, {2304, 9, 128, 18}, 1, true);
-+        ggml_vk_create_pipeline(device, device->pipeline_inkling2_rot[1], "inkling2_rot", mul_mat_id_tb_rot_len, mul_mat_id_tb_rot_data, "main", 4, sizeof(vk_op_mul_mat_id_tb_rot_push_constants), {1, 1, 1}, {3072, 3, 128, 24}, 1, true);
++        const uint32_t rot_wg = 256;
++        ggml_vk_create_pipeline(device, device->pipeline_inkling2_rot[0], "inkling2_rot", mul_mat_id_tb_rot_len, mul_mat_id_tb_rot_data, "main", 4, sizeof(vk_op_mul_mat_id_tb_rot_push_constants), {1, 1, 1}, {2304, 9, 16, rot_wg}, 1, true);
++        ggml_vk_create_pipeline(device, device->pipeline_inkling2_rot[1], "inkling2_rot", mul_mat_id_tb_rot_len, mul_mat_id_tb_rot_data, "main", 4, sizeof(vk_op_mul_mat_id_tb_rot_push_constants), {1, 1, 1}, {3072, 3, 16, rot_wg}, 1, true);
 +
 +        if (device->subgroup_basic) {
 +            const uint32_t nf_split = device->subgroup_require_full_support && device->subgroup_size <= 64 ? 4 : 1;
@@ -855,7 +1772,10 @@ index f0b5442b4..4ba072198 100644
 +                for (uint32_t j = 0; j < 6; ++j) {
 +                    const uint32_t nv    = inkling2_nf_sizes[j];
 +                    const uint32_t split = nv <= 8 ? nf_split : 1;
-+                    ggml_vk_create_pipeline(device, device->pipeline_inkling2_nf[i][j], ("inkling2_nf_" + std::to_string(nv)).c_str(), nf_spv_len, nf_spv_data, "main", 4, sizeof(vk_op_inkling2_push_constants), {nv, 64, 1}, {bits, group, split, nv, 64*split}, 1, true, split > 1, split > 1 ? device->subgroup_size : 0);
++                    const std::vector<uint32_t> spec = {bits, group, split, nv, 64*split, std::min(nv, 4u), 32};
++                    const std::string           name = "inkling2_nf_" + std::to_string(nv);
++                    ggml_vk_create_pipeline(device, device->pipeline_inkling2_nf[i][j],      name.c_str(),             inkling2_nf_len,      inkling2_nf_data,      "main", 4, sizeof(vk_op_inkling2_push_constants), {nv, 64, 1}, spec, 1, true, split > 1, split > 1 ? device->subgroup_size : 0);
++                    ggml_vk_create_pipeline(device, device->pipeline_inkling2_nf_eora[i][j], (name + "_eora").c_str(), inkling2_nf_eora_len, inkling2_nf_eora_data, "main", 6, sizeof(vk_op_inkling2_push_constants), {nv, 64, 1}, spec, 1, true, split > 1, split > 1 ? device->subgroup_size : 0);
 +                }
 +            }
 +        }
@@ -864,19 +1784,19 @@ index f0b5442b4..4ba072198 100644
      ggml_vk_create_pipeline(device, device->pipeline_ssm_conv_f32,           "ssm_conv_f32",           ssm_conv_f32_len, ssm_conv_f32_data, "main", 4, sizeof(vk_op_ssm_conv_push_constants), {32, 16, 1}, {32, 16, 0, 0}, 1);
      ggml_vk_create_pipeline(device, device->pipeline_ssm_conv_silu_f32,      "ssm_conv_silu_f32",      ssm_conv_f32_len, ssm_conv_f32_data, "main", 4, sizeof(vk_op_ssm_conv_push_constants), {32, 16, 1}, {32, 16, 0, 1}, 1);
      ggml_vk_create_pipeline(device, device->pipeline_ssm_conv_bias_silu_f32, "ssm_conv_bias_silu_f32", ssm_conv_f32_len, ssm_conv_f32_data, "main", 4, sizeof(vk_op_ssm_conv_push_constants), {32, 16, 1}, {32, 16, 1, 1}, 1);
-@@ -5115,6 +5203,11 @@ vk_device ggml_vk_get_device(size_t idx) {
+@@ -5115,6 +5210,11 @@ vk_device ggml_vk_get_device(size_t idx) {
              device->shader_core_count = amd_shader_core_properties2_props.activeComputeUnitCount;
          } else if (device->vendor_id == VK_VENDOR_ID_INTEL) {
              device->shader_core_count = ggml_vk_intel_shader_core_count(device->physical_device);
 +        } else if (device->driver_id == vk::DriverId::eMoltenvk &&
 +                   device->vendor_id == VK_VENDOR_ID_AMD &&
 +                   device->properties.deviceID == 0x7340) {
-+            // AMD Radeon Pro 5500 XT (Navi 14, 22 CUs); MoltenVK does not expose VK_AMD_shader_core_properties2
-+            device->shader_core_count = 22;
++            // AMD Radeon Pro 5500 XT (Navi 14 / gfx1012, 24 CUs = 2 SH x 12 CU/SH verified via ioreg)
++            device->shader_core_count = 24;
          } else {
              device->shader_core_count = 0;
          }
-@@ -5139,7 +5232,16 @@ vk_device ggml_vk_get_device(size_t idx) {
+@@ -5139,7 +5239,16 @@ vk_device ggml_vk_get_device(size_t idx) {
                                     (vk11_props.subgroupSupportedOperations & vk::SubgroupFeatureFlagBits::eShuffle);
  #ifdef __APPLE__
          if (device->vendor_id == VK_VENDOR_ID_AMD) {
@@ -894,7 +1814,17 @@ index f0b5442b4..4ba072198 100644
          }
  #endif
          device->subgroup_clustered = (vk11_props.subgroupSupportedStages & vk::ShaderStageFlagBits::eCompute) &&
-@@ -9713,7 +9815,9 @@ void ggml_vk_flash_attn(ggml_backend_vk_context * ctx, vk_context& subctx, const
+@@ -6927,7 +7036,8 @@ static uint32_t ggml_vk_guess_split_k(ggml_backend_vk_context * ctx, uint32_t m,
+         return 1;
+     }
+ 
+-    const bool rdna = ctx->device->architecture == AMD_RDNA3 || ctx->device->architecture == AMD_RDNA4;
++    // MoltenVK has no VK_AMD_shader_core_properties, so an RDNA1 GPU gets the architecture OTHER there
++    const bool rdna = ctx->device->vendor_id == VK_VENDOR_ID_AMD && ctx->device->architecture != AMD_GCN;
+     uint32_t split_k = narrow_n && ctx->device->shader_core_count == 0 ? 8u : 1u;
+     if ((narrow_n || rdna) && ctx->device->shader_core_count != 0 && k >= 2048 && n <= 32) {
+         // Small n gives too few workgroups to hide latency, aim for 8 per CU.
+@@ -9713,7 +9823,9 @@ void ggml_vk_flash_attn(ggml_backend_vk_context * ctx, vk_context& subctx, const
      }
  
      // Only use mask opt when the mask is fairly large. This hasn't been tuned extensively.
@@ -905,7 +1835,7 @@ index f0b5442b4..4ba072198 100644
                          && (ctx->device->architecture != vk_device_architecture::AMD_GCN || HSK > 256 || HSV > 256);
      vk_fa_pipeline_state fa_pipeline_state = get_fa_pipeline_state(ctx->device, tuning_params, HSK, HSV, aligned, f32acc,
                                                                     mask != nullptr, use_mask_opt, logit_softcap != 0, use_sparse, use_kv_rows, k_type_eff, v_type_eff,
-@@ -12426,6 +12530,273 @@ void ggml_vk_ssm_scan(ggml_backend_vk_context * ctx, vk_context& subctx, ggml_te
+@@ -12426,6 +12538,281 @@ void ggml_vk_ssm_scan(ggml_backend_vk_context * ctx, vk_context& subctx, ggml_te
          pc, elements);
  }
  
@@ -950,12 +1880,16 @@ index f0b5442b4..4ba072198 100644
 +        if (is_nf && ((words != 16 + 128*3 && words != 16 + 128*4 && words != 16 + 64*5) || ggml_nbytes(op->src[0]) > device->properties.limits.maxStorageBufferRange)) {
 +            return false;
 +        }
++        if (is_nf && op->src[3] && (op->src[3]->ne[0] != 32 || op->src[4]->ne[0] != 32)) {
++            return false;
++        }
 +    }
 +    for (int i = 0; i < GGML_MAX_SRC && op->src[i]; ++i) {
 +        const ggml_tensor * src = op->src[i];
-+        const bool is_i32 = is_nf || (i == 0 && strcmp(id, "ggml_inkling2_unsort") == 0);
++        const bool is_i32 = (is_nf && i < 2) || (i == 0 && strcmp(id, "ggml_inkling2_unsort") == 0);
++        const bool is_f16 = is_nf && i == 3;
 +        const bool is_q8  = (is_ctrl_down && i == 2) || (is_ctrl_gate && (i == 3 || i == 4));
-+        if (src->type != (is_i32 ? GGML_TYPE_I32 : is_q8 ? GGML_TYPE_Q8_0 : GGML_TYPE_F32) || !ggml_is_contiguous(src) ||
++        if (src->type != (is_i32 ? GGML_TYPE_I32 : is_f16 ? GGML_TYPE_F16 : is_q8 ? GGML_TYPE_Q8_0 : GGML_TYPE_F32) || !ggml_is_contiguous(src) ||
 +            (uint64_t) (is_bias || is_clip ? std::max(src->ne[1], src->ne[2]) : ggml_nrows(src)) > max_groups ||
 +            (vk_tensor_offset(src) + src->view_offs) % device->properties.limits.minStorageBufferOffsetAlignment != 0) {
 +            return false;
@@ -1014,14 +1948,18 @@ index f0b5442b4..4ba072198 100644
 +    } else if (strcmp(id, "ggml_inkling2_nf") == 0) {
 +        const ggml_tensor * data = dst->src[0];
 +        const uint32_t bits = data->ne[0] == 16 + 128*3 ? 3 : data->ne[0] == 16 + 128*4 ? 4 : 5;
-+        const vk_op_inkling2_push_constants pc = { { n, n_tokens, (uint32_t) data->ne[1], (uint32_t) dst->src[2]->ne[0] }, { 0.0f, 0.0f } };
++        const vk_op_inkling2_push_constants pc = { { n, n_tokens, (uint32_t) data->ne[1], (uint32_t) dst->src[2]->ne[0]/4 }, { 0.0f, 0.0f } };
 +        uint32_t size = 0;
 +        while (size < 5 && inkling2_nf_sizes[size] < n_tokens) {
 +            ++size;
 +        }
-+        vk_pipeline pipeline = ctx->device->pipeline_inkling2_nf[bits - 3][size];
++        vk_pipeline pipeline = (dst->src[3] ? ctx->device->pipeline_inkling2_nf_eora : ctx->device->pipeline_inkling2_nf)[bits - 3][size];
 +        ggml_pipeline_request_descriptor_sets(ctx, pipeline, 1);
-+        ggml_vk_dispatch_pipeline(ctx, subctx, pipeline, { buf(data), buf(dst->src[1]), buf(dst->src[2]), buf(dst) }, pc, { n_tokens, n, 1 });
++        if (dst->src[3]) {
++            ggml_vk_dispatch_pipeline(ctx, subctx, pipeline, { buf(data), buf(dst->src[1]), buf(dst->src[2]), buf(dst), buf(dst->src[3]), buf(dst->src[4]) }, pc, { n_tokens, n, 1 });
++        } else {
++            ggml_vk_dispatch_pipeline(ctx, subctx, pipeline, { buf(data), buf(dst->src[1]), buf(dst->src[2]), buf(dst) }, pc, { n_tokens, n, 1 });
++        }
 +    } else if (strcmp(id, "ggml_inkling2_ctrl_down") == 0) {
 +        const vk_op_inkling2_push_constants pc = { { (uint32_t) dst->src[0]->ne[0], n_tokens, n, 0 }, { f0, 0.0f } };
 +        vk_pipeline pipeline = ctx->device->pipeline_inkling2_ctrl_down[n_tokens >= 16];
@@ -1077,17 +2015,17 @@ index f0b5442b4..4ba072198 100644
 +    const uint32_t n_b     = (uint32_t) b->ne[1];
 +    const uint32_t n_tiles = n_cols/576;
 +
-+    // a rotated vector: the scale of each tile, then the int8 values
-+    const uint32_t y_stride = 4 + n_cols/4;
-+    const size_t   y_size   = sizeof(uint32_t)*y_stride*n_b*n_tokens;
++    // V10 rotated vector: 16 floats of header ([0] = 128*sum(y)), then n_cols f32 values
++    const uint32_t y_stride = 16 + n_cols;
++    const size_t   y_size   = sizeof(float)*y_stride*n_b*n_tokens;
 +
 +    vk_op_mul_mat_id_tb_push_constants pc = {
 +        (uint32_t) dst->ne[0],
 +        n_tiles,
 +        n_used,
 +        (uint32_t) (ids->nb[1] / sizeof(int32_t)),
-+        n_b == 1 ? 0 : y_stride,
-+        n_b*y_stride,
++        n_b == 1 ? 0 : y_stride/4,
++        n_b*y_stride/4,
 +        (uint32_t) (dst->nb[1] / sizeof(float)),
 +        (uint32_t) (dst->nb[2] / sizeof(float)),
 +        0,
@@ -1179,7 +2117,95 @@ index f0b5442b4..4ba072198 100644
  void ggml_vk_ssm_conv(ggml_backend_vk_context * ctx, vk_context& subctx, const struct ggml_cgraph * cgraph, int node_idx) {
      ggml_tensor * conv = cgraph->nodes[node_idx];
      const ggml_tensor * src0 = conv->src[0];
-@@ -14788,6 +15159,14 @@ bool ggml_vk_build_graph(ggml_backend_vk_context * ctx, ggml_cgraph * cgraph, in
+@@ -13256,8 +13643,8 @@ void ggml_vk_topk_moe(ggml_backend_vk_context * ctx, vk_context& subctx, ggml_cg
+     pc.n_rows = n_rows;
+     pc.n_experts_push = n_experts;
+     pc.n_expert_used = n_expert_used;
+-    pc.clamp_min = -std::numeric_limits<float>::infinity();
+-    pc.clamp_max = std::numeric_limits<float>::infinity();
++    pc.clamp_min = -3.4e38f;
++    pc.clamp_max =  3.4e38f;
+     const int denom_offset = mode == TOPK_MOE_EARLY_SOFTMAX_NORM      ? 7 :
+                              mode == TOPK_MOE_SIGMOID_NORM_BIAS       ? 8 :
+                              mode == TOPK_MOE_SQRT_SOFTPLUS_NORM_BIAS ? 9 : 0;
+@@ -13413,6 +13800,19 @@ void ggml_vk_topk(ggml_backend_vk_context * ctx, vk_context& subctx, const ggml_
+     uint32_t nrows = ggml_nrows(src0);
+     uint32_t k = dst->ne[0];
+ 
++    auto calc_misalign_elems = [&](const ggml_tensor * t, const vk_subbuffer & sb, size_t elem_size) -> uint32_t {
++        size_t actual_off = 0;
++        if (ctx->device->uma) {
++            vk_buffer ubuf = nullptr;
++            ggml_vk_host_get(ctx->device, t->data, ubuf, actual_off);
++            if (ubuf) {
++                return (uint32_t)((actual_off - sb.offset) / elem_size);
++            }
++        }
++        actual_off = vk_tensor_offset(t) + t->view_offs;
++        return (uint32_t)((actual_off - sb.offset) / elem_size);
++    };
++
+     // tournament path is faster where it fits; use radix-select only past its k limit
+     const uint32_t k_min_pipeline = std::max((uint32_t) log2f(float(k)) + 1, ctx->device->subgroup_size_log2);
+     if (k_min_pipeline >= num_topk_pipelines || ctx->device->pipeline_topk_f32[k_min_pipeline] == nullptr) {
+@@ -13423,22 +13823,24 @@ void ggml_vk_topk(ggml_backend_vk_context * ctx, vk_context& subctx, const ggml_
+             ggml_vk_sync_buffers(ctx, subctx);
+         }
+ 
+-        vk_op_topk_radix_push_constants pc { ncols, k, nrows, 0, 0, 0 };
++        // the non-QSA path only uses bindings 0/1; bind valid buffers for the unused QSA slots
++        vk_subbuffer src0_buf = ggml_vk_tensor_subbuffer(ctx, src0, true);
++        vk_subbuffer dst_buf  = ggml_vk_tensor_subbuffer(ctx, dst, true);
++        const uint32_t a_offset = calc_misalign_elems(src0, src0_buf, sizeof(float));
++        const uint32_t d_offset = calc_misalign_elems(dst, dst_buf, sizeof(int32_t));
++        vk_op_topk_radix_push_constants pc { ncols, k, nrows, 0, 0, 0, a_offset, d_offset };
+         std::array<uint32_t, 3> elements {
+             pipeline->wg_denoms[0],
+             std::min(nrows, ctx->device->properties.limits.maxComputeWorkGroupCount[1]),
+             1,
+         };
+-        // the non-QSA path only uses bindings 0/1; bind valid buffers for the unused QSA slots
+-        vk_subbuffer src0_buf = ggml_vk_tensor_subbuffer(ctx, src0);
+-        vk_subbuffer dst_buf  = ggml_vk_tensor_subbuffer(ctx, dst);
+         ggml_pipeline_request_descriptor_sets(ctx, pipeline, 1);
+         ggml_vk_dispatch_pipeline(ctx, subctx, pipeline,
+             { src0_buf, dst_buf, src0_buf, src0_buf, src0_buf }, pc, elements);
+         return;
+     }
+ 
+-    vk_op_topk_push_constants pc { ncols, ncols, ncols, k, nrows, 0, 0 };
++    vk_op_topk_push_constants pc { ncols, ncols, ncols, k, nrows, 0, 0, 0, 0 };
+ 
+     if (ctx->prealloc_x_need_sync) {
+         ggml_vk_sync_buffers(ctx, subctx);
+@@ -13516,13 +13918,15 @@ void ggml_vk_topk(ggml_backend_vk_context * ctx, vk_context& subctx, const ggml_
+ 
+         if (num_elements == ncols) {
+             pc2.first_pass = 1;
+-            src_buf = ggml_vk_tensor_subbuffer(ctx, src0);
++            src_buf = ggml_vk_tensor_subbuffer(ctx, src0, true);
++            pc2.a_offset = calc_misalign_elems(src0, src_buf, sizeof(float));
+         } else {
+             src_buf = { ctx->prealloc_x, dbl_buf_index * dbl_buf_size, dbl_buf_size };
+         }
+         if (num_dst_elements == k) {
+             pc2.last_pass = 1;
+-            dst_buf = ggml_vk_tensor_subbuffer(ctx, dst);
++            dst_buf = ggml_vk_tensor_subbuffer(ctx, dst, true);
++            pc2.d_offset = calc_misalign_elems(dst, dst_buf, sizeof(int32_t));
+         } else {
+             dst_buf = { ctx->prealloc_x, (dbl_buf_index ^ 1) * dbl_buf_size, dbl_buf_size };
+         }
+@@ -13575,7 +13979,7 @@ void ggml_vk_topk_qsa(ggml_backend_vk_context * ctx, vk_context& subctx, const g
+         ggml_vk_sync_buffers(ctx, subctx);
+     }
+ 
+-    vk_op_topk_radix_push_constants pc { n_kv, width, nrows, n_tps, n_blocks, n_stream };
++    vk_op_topk_radix_push_constants pc { n_kv, width, nrows, n_tps, n_blocks, n_stream, 0, 0 };
+     std::array<uint32_t, 3> elements {
+         pipeline->wg_denoms[0],
+         std::min(nrows, ctx->device->properties.limits.maxComputeWorkGroupCount[1]),
+@@ -14788,6 +15192,14 @@ bool ggml_vk_build_graph(ggml_backend_vk_context * ctx, ggml_cgraph * cgraph, in
      case GGML_OP_MUL_MAT_ID:
          ggml_vk_mul_mat_id(ctx, compute_ctx, cgraph, node_idx);
  
@@ -1194,7 +2220,54 @@ index f0b5442b4..4ba072198 100644
          break;
  
      case GGML_OP_FLASH_ATTN_EXT:
-@@ -16487,6 +16866,8 @@ static ggml_status ggml_backend_vk_graph_compute(ggml_backend_t backend, ggml_cg
+@@ -15396,6 +15808,7 @@ static void ggml_backend_vk_set_tensor_2d_async(ggml_backend_t backend, ggml_ten
+                 deferred_memcpy((uint8_t *)ctx->sync_staging->ptr + i * size, (const uint8_t *)data + i * stride_data, size, &cpy_ctx->in_memcpys);
+             }
+         }
++        ggml_vk_kettle_gate::Producer::instance().on_pci_staging_transfer(staging_size);
+         ggml_vk_synchronize(ctx);
+     }
+ }
+@@ -15452,6 +15865,7 @@ static void ggml_backend_vk_get_tensor_2d_async(ggml_backend_t backend, const gg
+                 deferred_memcpy((uint8_t *)data + i * stride_data, (const uint8_t *)ctx->sync_staging->ptr + i * size, size, &compute_ctx->out_memcpys);
+             }
+         }
++        ggml_vk_kettle_gate::Producer::instance().on_pci_staging_transfer(staging_size);
+         ggml_vk_synchronize(ctx);
+     }
+ }
+@@ -15559,6 +15973,7 @@ void ggml_vk_synchronize(ggml_backend_vk_context * ctx) {
+             ggml_vk_submit(compute_ctx, ctx->fence);
+             VK_CHECK(ctx->device->device.waitForFences({ ctx->fence }, true, UINT64_MAX), "synchronize waitForFences", ctx->device);
+             ctx->device->device.resetFences({ ctx->fence });
++            ggml_vk_kettle_gate::Producer::instance().on_fence_wait_complete();
+         } else {
+             ggml_vk_submit(compute_ctx, {});
+         }
+@@ -15989,10 +16404,8 @@ bool ggml_vk_can_fuse_topk_moe(ggml_backend_vk_context * ctx, const struct ggml_
+             !ggml_is_contiguous(cgraph->nodes[node_idx + 2]->src[1])) {
+             return false;
+         }
+-        // sigmoid fusion seems to generate infinities on moltenvk
+-        if (ctx->device->driver_id == vk::DriverId::eMoltenvk) {
+-            return false;
+-        }
++        // topk_moe.comp now uses finite NEG_BIG sentinel, clamped sigmoid, finite ±3.4e38 clamp push constants,
++        // and pure subgroupShuffleXor reductions (no subgroup_arithmetic needed on MoltenVK).
+         break;
+     case TOPK_MOE_SQRT_SOFTPLUS_NORM_BIAS:
+         softmax = cgraph->nodes[node_idx + 0]; // really softplus
+@@ -16062,8 +16475,7 @@ bool ggml_vk_can_fuse_topk_moe(ggml_backend_vk_context * ctx, const struct ggml_
+         return false;
+     }
+ 
+-    if (!ctx->device->subgroup_arithmetic ||
+-        !ctx->device->subgroup_shuffle ||
++    if (!ctx->device->subgroup_shuffle ||
+         !ctx->device->subgroup_require_full_support ||
+         ctx->device->disable_fusion) {
+         return false;
+@@ -16487,11 +16899,16 @@ static ggml_status ggml_backend_vk_graph_compute(ggml_backend_t backend, ggml_cg
      uint32_t submit_count = 0;
      uint64_t batch_flops = 0;
      uint64_t total_flops = 0;
@@ -1203,7 +2276,16 @@ index f0b5442b4..4ba072198 100644
      uint64_t flops_cap = 200'000'000'000ULL;
  
      // On weaker AMD GPUs larger submissions can hit a driver timeout, submit more often to avoid this
-@@ -16529,6 +16910,7 @@ static ggml_status ggml_backend_vk_graph_compute(ggml_backend_t backend, ggml_cg
+     if (ctx->device->vendor_id == VK_VENDOR_ID_AMD && ctx->device->shader_core_count > 0) {
+-        if (ctx->device->architecture == AMD_GCN && ctx->device->shader_core_count < 32) {
++        if (ctx->device->driver_id == vk::DriverId::eMoltenvk) {
++            // Dual-display 5K+1080p smoothness cap (60 Hz = 16.67 ms budget) now that MUL_MAT_ID_TB FLOPs are counted
++            flops_cap = 12'000'000'000ULL;
++        } else if (ctx->device->architecture == AMD_GCN && ctx->device->shader_core_count < 32) {
+             flops_cap = 500'000'000ULL * ctx->device->shader_core_count;
+         } else if (ctx->device->architecture != AMD_GCN && ctx->device->shader_core_count < 24) {
+             flops_cap = 2'000'000'000ULL * ctx->device->shader_core_count;
+@@ -16529,6 +16946,7 @@ static ggml_status ggml_backend_vk_graph_compute(ggml_backend_t backend, ggml_cg
              flops_per_submit *= 2;
          }
          submit_count++;
@@ -1211,7 +2293,7 @@ index f0b5442b4..4ba072198 100644
      };
  
      for (int i = 0; i < cgraph->n_nodes; i++) {
-@@ -16813,7 +17195,7 @@ static ggml_status ggml_backend_vk_graph_compute(ggml_backend_t backend, ggml_cg
+@@ -16813,7 +17231,7 @@ static ggml_status ggml_backend_vk_graph_compute(ggml_backend_t backend, ggml_cg
  
          // Signal the almost_ready fence when the graph is mostly complete (< 20% remaining)
          bool almost_ready = (cgraph->n_nodes - i) < cgraph->n_nodes / 5;
@@ -1220,7 +2302,42 @@ index f0b5442b4..4ba072198 100644
                        (flops_per_submit != 0 && batch_flops >= flops_per_submit) ||
                        (i + ctx->num_additional_fused_ops >= last_node) ||
                        (almost_ready && !ctx->almost_ready_fence_pending);
-@@ -17449,7 +17831,8 @@ void ggml_backend_vk_get_device_memory(int device, size_t * free, size_t * total
+@@ -16823,11 +17241,11 @@ static ggml_status ggml_backend_vk_graph_compute(ggml_backend_t backend, ggml_cg
+         if (vk_perf_logger_enabled && enqueued) {
+             compute_ctx = ggml_vk_get_compute_ctx(ctx);
+             if (!vk_perf_logger_concurrent) {
+-                // track a single node/fusion for the current query
++                // track a single node/fusion for the current query; sync BEFORE timestamp so prior op tails don't bleed into the next op
++                ggml_vk_sync_buffers(ctx, compute_ctx);
+                 ctx->query_nodes[ctx->query_idx] = cgraph->nodes[i];
+                 ctx->query_fusion_names[ctx->query_idx] = fusion_string;
+                 compute_ctx->s->buffer->buf.writeTimestamp(vk::PipelineStageFlagBits::eAllCommands, ctx->query_pool, ctx->query_idx++);
+-                ggml_vk_sync_buffers(ctx, compute_ctx);
+             } else {
+                 // track a fusion string and number of fused ops for the current node_idx
+                 ctx->query_fusion_names[i] = fusion_string;
+@@ -17136,6 +17554,20 @@ void ggml_vk_graph_optimize(ggml_backend_t backend, struct ggml_cgraph * graph,
+                     break;
+                 }
+             }
++            // leave a UNARY next to its MUL while the MUL's other input is not scheduled yet (Opus Patch 1)
++            if (ok && graph->nodes[j]->op == GGML_OP_UNARY && ggml_vk_unary_mul_op_index(ggml_get_unary_op(graph->nodes[j])) >= 0) {
++                for (int k = j + 1; k < std::min(j + 15, graph->n_nodes); ++k) {
++                    const ggml_tensor * mul = graph->nodes[k];
++                    if (mul->op != GGML_OP_MUL || (mul->src[0] != graph->nodes[j] && mul->src[1] != graph->nodes[j])) {
++                        continue;
++                    }
++                    ggml_tensor * other = mul->src[0] == graph->nodes[j] ? mul->src[1] : mul->src[0];
++                    if (other->op != GGML_OP_NONE && !used_node_set.count(other) && ggml_vk_can_fuse_unary_mul(graph, j, k)) {
++                        ok = false;
++                    }
++                    break;
++                }
++            }
+             if (ok) {
+                 current_set.push_back(j);
+ 
+@@ -17449,7 +17881,8 @@ void ggml_backend_vk_get_device_memory(int device, size_t * free, size_t * total
      vk::PhysicalDeviceMemoryBudgetPropertiesEXT budgetprops;
      vk::PhysicalDeviceMemoryProperties2 memprops = {};
      const bool membudget_supported = vk_instance.device_supports_membudget[device];
@@ -1230,7 +2347,7 @@ index f0b5442b4..4ba072198 100644
  
      if (membudget_supported) {
          memprops.pNext = &budgetprops;
-@@ -17475,6 +17858,23 @@ void ggml_backend_vk_get_device_memory(int device, size_t * free, size_t * total
+@@ -17475,6 +17908,23 @@ void ggml_backend_vk_get_device_memory(int device, size_t * free, size_t * total
              }
          }
      }
@@ -1254,7 +2371,7 @@ index f0b5442b4..4ba072198 100644
  }
  
  static vk::PhysicalDeviceType ggml_backend_vk_get_device_type(int device_idx) {
-@@ -17811,8 +18211,8 @@ static bool ggml_backend_vk_device_supports_op(ggml_backend_dev_t dev, const ggm
+@@ -17811,8 +18261,8 @@ static bool ggml_backend_vk_device_supports_op(ggml_backend_dev_t dev, const ggm
                  if ((op->src[1]->type == GGML_TYPE_BF16) != (op->src[2]->type == GGML_TYPE_BF16)) {
                      return false;
                  }
@@ -1265,18 +2382,17 @@ index f0b5442b4..4ba072198 100644
                      return false;
                  }
                  return true;
-@@ -18012,6 +18412,10 @@ static bool ggml_backend_vk_device_supports_op(ggml_backend_dev_t dev, const ggm
+@@ -18012,6 +18462,9 @@ static bool ggml_backend_vk_device_supports_op(ggml_backend_dev_t dev, const ggm
                  if (!ggml_is_contiguous(op) || !ggml_is_contiguous(op->src[0])) {
                      return false;
                  }
-+                const size_t align = device->properties.limits.minStorageBufferOffsetAlignment;
-+                if ((op->view_offs % align) != 0 || (op->src[0]->view_offs % align) != 0) {
++                if ((op->view_offs % sizeof(int32_t)) != 0 || (op->src[0]->view_offs % sizeof(float)) != 0) {
 +                    return false;
 +                }
                  // large k falls back to radix-select
                  const uint32_t min_pipeline =
                      std::max((uint32_t) log2f(float(op->ne[0])) + 1, device->subgroup_size_log2);
-@@ -18256,6 +18660,28 @@ static bool ggml_backend_vk_device_supports_op(ggml_backend_dev_t dev, const ggm
+@@ -18256,6 +18709,28 @@ static bool ggml_backend_vk_device_supports_op(ggml_backend_dev_t dev, const ggm
  
                  return true;
              }
@@ -1305,7 +2421,27 @@ index f0b5442b4..4ba072198 100644
          case GGML_OP_SSM_CONV:
              return op->src[0]->type == GGML_TYPE_F32;
          case GGML_OP_CONV_TRANSPOSE_1D:
-@@ -18869,6 +19295,9 @@ std::string vk_perf_logger::get_node_fusion_name(const ggml_tensor * node, const
+@@ -18694,7 +19169,9 @@ void vk_queue_handle_synchronized::submit(vk::ArrayProxy<const vk::SubmitInfo> s
+     }
+     std::lock_guard<std::mutex> guard(mutex);
+     try {
++        ggml_vk_kettle_gate::Producer::instance().on_queue_submit_enter();
+         queue.submit(submits, fence);
++        ggml_vk_kettle_gate::Producer::instance().on_queue_submit_exit();
+     } catch (vk::DeviceLostError &) {
+         if (auto dev = device.lock()) {
+             ggml_vk_print_device_lost_info(dev);
+@@ -18710,7 +19187,9 @@ void vk_queue_handle_unsynchronized::submit(vk::ArrayProxy<const vk::SubmitInfo>
+         device_guard = std::unique_lock<std::mutex>(*device_submit_mutex);
+     }
+     try {
++        ggml_vk_kettle_gate::Producer::instance().on_queue_submit_enter();
+         queue.submit(submits, fence);
++        ggml_vk_kettle_gate::Producer::instance().on_queue_submit_exit();
+     } catch (vk::DeviceLostError &) {
+         if (auto dev = device.lock()) {
+             ggml_vk_print_device_lost_info(dev);
+@@ -18869,6 +19348,9 @@ std::string vk_perf_logger::get_node_fusion_name(const ggml_tensor * node, const
              " (" << node->src[0]->ne[0] << "," << node->src[0]->ne[1] << "," << node->src[0]->ne[2] << "," << node->src[0]->ne[3] << ")";
          return name.str();
      }
@@ -1315,6 +2451,191 @@ index f0b5442b4..4ba072198 100644
      return fusion_str + ggml_op_name(node->op);
  }
  
+diff --git a/ggml/src/ggml-vulkan/kettle_vk_gate_macos.hpp b/ggml/src/ggml-vulkan/kettle_vk_gate_macos.hpp
+new file mode 100644
+index 000000000..6daf09bcd
+--- /dev/null
++++ b/ggml/src/ggml-vulkan/kettle_vk_gate_macos.hpp
+@@ -0,0 +1,179 @@
++// Pure MIT license — zero external dependencies.
++// Zero-overhead producer side of KettleGpuGateShm for Intel macOS + MoltenVK
++// (bit-exact 256-byte ABI matching usualkettle/ggml/src/ggml-cpu/kettle-gate.cpp).
++#pragma once
++#if (defined(__APPLE__) || defined(__linux__)) && defined(__x86_64__)
++#include <atomic>
++#include <cstdint>
++#include <cstdlib>
++#include <fcntl.h>
++#include <immintrin.h>
++#include <sys/mman.h>
++#include <sys/stat.h>
++#include <unistd.h>
++#include <x86intrin.h>
++#if defined(__APPLE__)
++#include <mach/mach.h>
++#include <mach/thread_policy.h>
++#include <pthread/qos.h>
++#include <sys/sysctl.h>
++#endif
++
++namespace ggml_vk_kettle_gate {
++
++struct alignas(64) KettleGpuGateShm {
++    uint64_t magic;                                         // 0x4B4554544C474154ULL ("KETTLGAT")
++    uint64_t tsc_hz;                                        // 3,600,000,000 on i9-10910
++    uint8_t  pad0[48];
++    alignas(64) std::atomic<uint64_t> quiet_deadline_tsc;   // offset 64
++    std::atomic<uint64_t>             pre_quiet_start_tsc;  // offset 72
++    std::atomic<uint64_t>             pre_quiet_end_tsc;    // offset 80
++    uint8_t  pad1[40];
++    alignas(64) std::atomic<uint64_t> producer_epochs;      // offset 128
++    uint8_t  pad2[56];
++    alignas(64) std::atomic<uint64_t> consumer_pauses;      // offset 192
++    std::atomic<uint64_t>             consumer_paused_tsc;  // offset 200
++    uint8_t  pad3[48];
++};
++static_assert(sizeof(KettleGpuGateShm) == 256, "ABI mismatch");
++
++struct Producer {
++    KettleGpuGateShm * shm = nullptr;
++    uint64_t tsc_per_us      = 3600ULL;
++    uint64_t submit_pre_tsc  = 3600ULL * 85ULL;   // 85 us: MoltenVK encode + [MTLCommandBuffer commit]
++    uint64_t submit_post_tsc = 3600ULL * 35ULL;   // 35 us: Navi 14 CP PCIe ring fetch after commit
++    uint64_t sync_exit_tsc   = 3600ULL * 220ULL;  // 220 us: D2H logits/tokens + token_embd GET_ROWS + next submit #0
++
++    Producer() noexcept {
++        if (const char * d = std::getenv("KETTLE_NO_GPU_GATE"); d && d[0] && d[0] != '0') {
++            return;
++        }
++        uint64_t hz = 3600000000ULL;
++#if defined(__APPLE__)
++        size_t sz = sizeof(hz);
++        (void) sysctlbyname("machdep.tsc.frequency", &hz, &sz, nullptr, 0);
++#endif
++        if (hz < 1000000ULL) {
++            hz = 3600000000ULL;
++        }
++        tsc_per_us      = hz / 1000000ULL;
++        submit_pre_tsc  = tsc_per_us * 85ULL;
++        submit_post_tsc = tsc_per_us * 35ULL;
++        sync_exit_tsc   = tsc_per_us * 220ULL;
++
++        const int fd = ::shm_open("/kettle_gpu_gate_v1", O_CREAT | O_RDWR, 0666);
++        if (fd < 0) {
++            return;
++        }
++        struct stat st{};
++        if (::fstat(fd, &st) != 0) {
++            ::close(fd);
++            return;
++        }
++        // XNU requirement: only ftruncate when size < sizeof(KettleGpuGateShm);
++        // calling ftruncate a second time on macOS POSIX shm returns EINVAL.
++        if (st.st_size < static_cast<off_t>(sizeof(KettleGpuGateShm))) {
++            if (::ftruncate(fd, static_cast<off_t>(sizeof(KettleGpuGateShm))) != 0) {
++                ::close(fd);
++                return;
++            }
++        }
++        void * p = ::mmap(nullptr, sizeof(KettleGpuGateShm), PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
++        ::close(fd);
++        if (p == MAP_FAILED) {
++            return;
++        }
++        shm = static_cast<KettleGpuGateShm *>(p);
++        shm->tsc_hz = hz;
++        shm->quiet_deadline_tsc.store(0, std::memory_order_relaxed);
++        shm->pre_quiet_start_tsc.store(0, std::memory_order_relaxed);
++        shm->pre_quiet_end_tsc.store(0, std::memory_order_relaxed);
++        std::atomic_thread_fence(std::memory_order_release);
++        shm->magic = 0x4B4554544C474154ULL;
++    }
++
++    static inline Producer & instance() noexcept {
++        static Producer s_prod;
++        return s_prod;
++    }
++
++    static inline void elevate_gpu_submit_thread_once() noexcept {
++#if defined(__APPLE__)
++        static thread_local bool tls_done = false;
++        if (!tls_done) {
++            tls_done = true;
++            // Mach pri 47 (USER_INTERACTIVE) + affinity tag 0x1 (isolated from UsualKettle 0x200+i)
++            (void) pthread_set_qos_class_self_np(QOS_CLASS_USER_INTERACTIVE, 0);
++            thread_affinity_policy_data_t pol{ 1 };
++            (void) thread_policy_set(pthread_mach_thread_np(pthread_self()),
++                                     THREAD_AFFINITY_POLICY,
++                                     reinterpret_cast<thread_policy_t>(&pol),
++                                     THREAD_AFFINITY_POLICY_COUNT);
++        }
++#endif
++    }
++
++    inline void extend_deadline(uint64_t delta_tsc, bool bump_epoch = false) noexcept {
++        if (!shm) {
++            return;
++        }
++        const uint64_t target = __rdtsc() + delta_tsc;
++        const uint64_t cur    = shm->quiet_deadline_tsc.load(std::memory_order_relaxed);
++        if (target > cur) {
++            shm->quiet_deadline_tsc.store(target, std::memory_order_release);
++        }
++        if (bump_epoch) {
++            shm->producer_epochs.fetch_add(1, std::memory_order_relaxed);
++        }
++    }
++
++    inline void on_queue_submit_enter() noexcept {
++        elevate_gpu_submit_thread_once();
++        extend_deadline(submit_pre_tsc, false);
++    }
++
++    inline void on_queue_submit_exit() noexcept {
++        if (!shm) {
++            return;
++        }
++        const uint64_t tail = __rdtsc() + submit_post_tsc;
++        const uint64_t cur  = shm->quiet_deadline_tsc.load(std::memory_order_relaxed);
++        if (cur > tail && cur <= tail + submit_pre_tsc) {
++            shm->quiet_deadline_tsc.store(tail, std::memory_order_release);
++        }
++    }
++
++    inline void on_fence_wait_complete() noexcept {
++        if (!shm) {
++            return;
++        }
++        shm->pre_quiet_end_tsc.store(0, std::memory_order_relaxed);
++        shm->quiet_deadline_tsc.store(__rdtsc() + sync_exit_tsc, std::memory_order_release);
++        shm->producer_epochs.fetch_add(1, std::memory_order_relaxed);
++    }
++
++    inline void on_pci_staging_transfer(size_t bytes) noexcept {
++        if (!shm || bytes < 16384) {
++            return;
++        }
++        // 60 us base + ~125 ns/KiB (PCIe 3.0 x16 + GART memcpy), hard-capped at 450 us
++        uint64_t us = 60ULL + (bytes >> 13);
++        if (us > 450ULL) {
++            us = 450ULL;
++        }
++        extend_deadline(us * tsc_per_us, false);
++    }
++};
++
++} // namespace ggml_vk_kettle_gate
++#else
++namespace ggml_vk_kettle_gate {
++struct Producer {
++    static inline Producer & instance() noexcept { static Producer p; return p; }
++    inline void on_queue_submit_enter() noexcept {}
++    inline void on_queue_submit_exit() noexcept {}
++    inline void on_fence_wait_complete() noexcept {}
++    inline void on_pci_staging_transfer(size_t) noexcept {}
++};
++} // namespace ggml_vk_kettle_gate
++#endif
 diff --git a/ggml/src/ggml-vulkan/vulkan-shaders/dequant_q4_0.comp b/ggml/src/ggml-vulkan/vulkan-shaders/dequant_q4_0.comp
 index b92b29213..ee258e3d8 100644
 --- a/ggml/src/ggml-vulkan/vulkan-shaders/dequant_q4_0.comp
@@ -2186,99 +3507,100 @@ index 000000000..5647431ec
 +#endif
 diff --git a/ggml/src/ggml-vulkan/vulkan-shaders/inkling2_nf.comp b/ggml/src/ggml-vulkan/vulkan-shaders/inkling2_nf.comp
 new file mode 100644
-index 000000000..1d29804c9
+index 000000000..d31e15500
 --- /dev/null
 +++ b/ggml/src/ggml-vulkan/vulkan-shaders/inkling2_nf.comp
-@@ -0,0 +1,196 @@
+@@ -0,0 +1,180 @@
 +#version 450
 +
 +#extension GL_EXT_control_flow_attributes : require
-+#ifdef USE_INTEGER_DOT_PRODUCT
-+#extension GL_EXT_integer_dot_product : require
-+#endif
 +#extension GL_KHR_shader_subgroup_basic : require
 +
-+// ggml_inkling2_nf: multiplies a matrix of 3, 4 or 5-bit codes with rotated int8 vectors (mul_mat_id_tb_rot.comp).
-+// The codes index a table of int8 values, a group of columns has a scale per row. See ggml-cpu/ops.cpp for the layout.
-+// An invocation takes a row, or part of it, and multiplies it with up to NV vectors at once.
++// V10 of inkling2_nf.comp (MIT, like the original). Differences from opt-8:
++//  1. The vectors are f32 (mul_mat_id_tb_rot_v10.comp), so nothing is unpacked per lane, and there is no scale per 128 values.
++//  2. EORA: adds the low-rank correction corr_a*t in the last step, for t = corr_b*x. This replaces a MUL_MAT and an ADD.
++//  3. FORCE_UNIFORM: tells the compiler that the first group is the same for a whole subgroup, so that y stays in scalar
++//     registers even if the compiler takes gl_SubgroupID for a value per invocation.
++
++#ifdef FORCE_UNIFORM
++#extension GL_KHR_shader_subgroup_ballot : require
++#endif
 +
 +#define ROWS  64
-+#define STEP  64 // codes at a time (opt-8)
-+#define BLOCK 4  // vectors in scalar registers at a time (opt-8)
++#define STEP  32 // codes at a time
 +
 +layout(constant_id = 0) const uint BITS    = 4;
 +layout(constant_id = 1) const uint GROUP   = 128; // columns with the same scale
 +layout(constant_id = 2) const uint SPLIT   = 1;   // subgroups that share a row, each takes every SPLIT-th group
 +layout(constant_id = 3) const uint NV      = 1;
 +layout(constant_id = 4) const uint WG_SIZE = 64;  // ROWS*SPLIT
++layout(constant_id = 5) const uint BLOCK   = 2;   // vectors in scalar registers at a time
++layout(constant_id = 6) const uint RANK    = 32;  // of the correction, with EORA
 +
 +layout(local_size_x_id = 4, local_size_y = 1, local_size_z = 1) in;
 +
-+layout(binding = 0) readonly buffer Data  { uint  data_a[]; };
-+layout(binding = 1) readonly buffer Table { uint  data_table[]; };
-+layout(binding = 2) readonly buffer Y     { uint  data_y[]; };
-+layout(binding = 3) writeonly buffer D    { float data_d[]; };
++layout(binding = 0) restrict readonly buffer Data  { uint  data_a[]; };
++layout(binding = 1) restrict readonly buffer Table { uint  data_table[]; };
++layout(binding = 2) restrict readonly buffer Y     { vec4  data_y[]; }; // per vector: 4 vec4 of header, then the values
++layout(binding = 3) restrict writeonly buffer D    { float data_d[]; };
++#ifdef EORA
++layout(binding = 4) restrict readonly buffer CorrA { uvec4 data_ca[]; }; // f16 [RANK, n_rows]
++layout(binding = 5) restrict readonly buffer T     { vec4  data_t[]; };  // f32 [RANK, n_vecs], corr_b*x
++#endif
 +
 +layout(push_constant) uniform PushConstants {
 +    uint  n_rows;
 +    uint  n_vecs;
 +    uint  n_groups; // groups in a row
-+    uint  y_stride; // in words
++    uint  y_stride; // in vec4
 +    float pad0;
 +    float pad1;
 +} p;
++
++#define Y_HEAD 4
 +
 +const uint TABLE      = BITS == 3 ? 0 : BITS == 4 ? 64 : 320; // the values of all pairs of codes
 +const uint N_WORDS    = 16 + GROUP*BITS;  // of a group in 32 rows
 +const uint TABLE_SIZE = 1u << (2*BITS);
 +
 +shared float partial[SPLIT > 1 ? SPLIT*ROWS*NV : 1];
-+#ifdef USE_INTEGER_DOT_PRODUCT
-+shared uint  table[TABLE_SIZE];
++#ifdef T32
++shared vec2  table_h[TABLE_SIZE];
++#define PAIR(x) table_h[x]
 +#else
-+// Pre-unpacked fp16x2 pair table in LDS (max 4 KiB): avoids quarter-rate v_mul_lo_u32 on RDNA1.
 +shared uint  table_h[TABLE_SIZE];
-+#endif
-+
-+#ifdef USE_INTEGER_DOT_PRODUCT
-+int dot4_i8(int a, int b) {
-+    return dotPacked4x8EXT(a, b);
-+}
-+#else
-+int dot4_i8(int a, int b) {
-+    return bitfieldExtract(a,  0, 8) * bitfieldExtract(b,  0, 8)
-+         + bitfieldExtract(a,  8, 8) * bitfieldExtract(b,  8, 8)
-+         + bitfieldExtract(a, 16, 8) * bitfieldExtract(b, 16, 8)
-+         + bitfieldExtract(a, 24, 8) * bitfieldExtract(b, 24, 8);
-+}
++#define PAIR(x) unpackHalf2x16(table_h[x])
 +#endif
 +
 +void main() {
 +    // needs full subgroups of at most ROWS invocations if SPLIT > 1
 +    const uint first = SPLIT > 1 ? gl_SubgroupID*gl_SubgroupSize : 0;
 +    const uint local = SPLIT > 1 ? first + gl_SubgroupInvocationID : gl_LocalInvocationIndex;
++#ifdef FORCE_UNIFORM
++    const uint part  = SPLIT > 1 ? subgroupBroadcastFirst(first/ROWS) : 0;
++#else
 +    const uint part  = first/ROWS;
++#endif
 +    const uint row   = gl_WorkGroupID.y*ROWS + local%ROWS;
 +    const bool valid = row < p.n_rows;
 +    const uint r     = min(row, p.n_rows - 1);
 +    const uint lane  = r%32;
 +    const uint base  = (r/32)*p.n_groups*N_WORDS;
 +
-+    const uint y_scales = p.n_groups*GROUP/128;
-+
 +    uint  y_off[NV];
 +    float sum[NV];
 +    [[unroll]] for (uint v = 0; v < NV; ++v) {
-+        y_off[v] = min(gl_WorkGroupID.x*NV + v, p.n_vecs - 1)*p.y_stride;
++        y_off[v] = min(gl_WorkGroupID.x*NV + v, p.n_vecs - 1)*p.y_stride + Y_HEAD;
 +        sum[v]   = 0.0;
 +    }
 +
 +    for (uint i = gl_LocalInvocationIndex; i < TABLE_SIZE; i += WG_SIZE) {
-+#ifdef USE_INTEGER_DOT_PRODUCT
-+        table[i] = data_table[TABLE + i];
++        const int  t = int(data_table[TABLE + i]);
++        const vec2 f = vec2(float(bitfieldExtract(t, 0, 8)), float(bitfieldExtract(t, 8, 8)));
++#ifdef T32
++        table_h[i] = f;
 +#else
-+        const int t = int(data_table[TABLE + i]);
-+        table_h[i] = packHalf2x16(vec2(float(bitfieldExtract(t, 0, 8)), float(bitfieldExtract(t, 8, 8))));
++        table_h[i] = packHalf2x16(f);
 +#endif
 +    }
 +    barrier();
@@ -2287,17 +3609,10 @@ index 000000000..1d29804c9
 +        const uint  off   = base + g*N_WORDS;
 +        const float scale = unpackHalf2x16(data_a[off + lane/2])[lane & 1];
 +
-+#ifdef USE_INTEGER_DOT_PRODUCT
-+        int isum[NV];
-+        [[unroll]] for (uint v = 0; v < NV; ++v) {
-+            isum[v] = 0;
-+        }
-+#else
 +        float fsum[NV];
 +        [[unroll]] for (uint v = 0; v < NV; ++v) {
 +            fsum[v] = 0.0;
 +        }
-+#endif
 +        for (uint u = 0; u < GROUP/STEP; ++u) {
 +            uint w[STEP/32*BITS + 1];
 +            [[unroll]] for (uint j = 0; j < STEP/32*BITS; ++j) {
@@ -2305,62 +3620,36 @@ index 000000000..1d29804c9
 +            }
 +            w[STEP/32*BITS] = 0;
 +
-+#ifdef USE_INTEGER_DOT_PRODUCT
-+            int c[STEP/4];
-+            [[unroll]] for (uint i = 0; i < STEP/4; ++i) {
-+                uint pair[2];
-+                [[unroll]] for (uint j = 0; j < 2; ++j) {
-+                    const uint pos = (2*i + j)*2*BITS;
-+                    const uint s   = pos%32;
-+                    if (s + 2*BITS > 32) {
-+                        pair[j] = table[((w[pos/32 + 1] << (32 - s)) | (w[pos/32] >> s)) & (TABLE_SIZE - 1)];
-+                    } else {
-+                        pair[j] = table[bitfieldExtract(w[pos/32], int(s), int(2*BITS))];
-+                    }
-+                }
-+                c[i] = int(pair[0] | (pair[1] << 16));
-+            }
-+            [[unroll]] for (uint b = 0; b < NV; b += BLOCK) {
-+                if (NV == 1 || gl_WorkGroupID.x*NV + b < p.n_vecs) {
-+                    [[unroll]] for (uint v = b; v < min(b + BLOCK, NV); ++v) {
-+                        [[unroll]] for (uint i = 0; i < STEP/4; ++i) {
-+                            isum[v] += dot4_i8(c[i], int(data_y[y_off[v] + y_scales + (g*GROUP + u*STEP)/4 + i]));
-+                        }
-+                    }
-+                }
-+            }
-+#else
 +            vec4 cv[STEP/4];
 +            [[unroll]] for (uint i = 0; i < STEP/4; ++i) {
-+                uint pair[2];
++                vec2 pair[2];
 +                [[unroll]] for (uint j = 0; j < 2; ++j) {
 +                    const uint pos = (2*i + j)*2*BITS;
 +                    const uint s   = pos%32;
 +                    if (s + 2*BITS > 32) {
-+                        pair[j] = table_h[((w[pos/32 + 1] << (32 - s)) | (w[pos/32] >> s)) & (TABLE_SIZE - 1)];
++                        pair[j] = PAIR(((w[pos/32 + 1] << (32 - s)) | (w[pos/32] >> s)) & (TABLE_SIZE - 1));
 +                    } else {
-+                        pair[j] = table_h[bitfieldExtract(w[pos/32], int(s), int(2*BITS))];
++                        pair[j] = PAIR(bitfieldExtract(w[pos/32], int(s), int(2*BITS)));
 +                    }
 +                }
-+                cv[i] = vec4(unpackHalf2x16(pair[0]), unpackHalf2x16(pair[1]));
++                cv[i] = vec4(pair[0], pair[1]);
 +            }
 +            [[unroll]] for (uint b = 0; b < NV; b += BLOCK) {
 +                if (NV == 1 || gl_WorkGroupID.x*NV + b < p.n_vecs) {
 +                    [[unroll]] for (uint v = b; v < min(b + BLOCK, NV); ++v) {
 +                        [[unroll]] for (uint i = 0; i < STEP/4; ++i) {
-+                            fsum[v] += dot(cv[i], unpackSnorm4x8(data_y[y_off[v] + y_scales + (g*GROUP + u*STEP)/4 + i]));
++                            const vec4 y = data_y[y_off[v] + (g*GROUP + u*STEP)/4 + i];
++                            fsum[v] = fma(cv[i].x, y.x, fsum[v]);
++                            fsum[v] = fma(cv[i].y, y.y, fsum[v]);
++                            fsum[v] = fma(cv[i].z, y.z, fsum[v]);
++                            fsum[v] = fma(cv[i].w, y.w, fsum[v]);
 +                        }
 +                    }
 +                }
 +            }
-+#endif
 +        }
 +        [[unroll]] for (uint v = 0; v < NV; ++v) {
-+#ifdef USE_INTEGER_DOT_PRODUCT
-+            sum[v] += float(isum[v])*scale*uintBitsToFloat(data_y[y_off[v] + g*GROUP/128]);
-+#else
-+            sum[v] += fsum[v]*(127.0*scale*uintBitsToFloat(data_y[y_off[v] + g*GROUP/128]));
-+#endif
++            sum[v] = fma(fsum[v], scale, sum[v]);
 +        }
 +    }
 +
@@ -2381,8 +3670,24 @@ index 000000000..1d29804c9
 +
 +    const float norm = uintBitsToFloat(data_table[1344 + BITS - 3]);
 +    [[unroll]] for (uint v = 0; v < NV; ++v) {
++        sum[v] *= norm;
++    }
++#ifdef EORA
++    for (uint i = 0; i < RANK; i += 8) {
++        const uvec4 h  = data_ca[r*(RANK/8) + i/8];
++        const vec4  a0 = vec4(unpackHalf2x16(h.x), unpackHalf2x16(h.y));
++        const vec4  a1 = vec4(unpackHalf2x16(h.z), unpackHalf2x16(h.w));
++        [[unroll]] for (uint v = 0; v < NV; ++v) {
++            const uint to = min(gl_WorkGroupID.x*NV + v, p.n_vecs - 1)*(RANK/4) + i/4;
++            const vec4 t0 = data_t[to], t1 = data_t[to + 1];
++            sum[v] = fma(a0.x, t0.x, sum[v]); sum[v] = fma(a0.y, t0.y, sum[v]); sum[v] = fma(a0.z, t0.z, sum[v]); sum[v] = fma(a0.w, t0.w, sum[v]);
++            sum[v] = fma(a1.x, t1.x, sum[v]); sum[v] = fma(a1.y, t1.y, sum[v]); sum[v] = fma(a1.z, t1.z, sum[v]); sum[v] = fma(a1.w, t1.w, sum[v]);
++        }
++    }
++#endif
++    [[unroll]] for (uint v = 0; v < NV; ++v) {
 +        if (valid && gl_WorkGroupID.x*NV + v < p.n_vecs) {
-+            data_d[(gl_WorkGroupID.x*NV + v)*p.n_rows + r] = sum[v]*norm;
++            data_d[(gl_WorkGroupID.x*NV + v)*p.n_rows + r] = sum[v];
 +        }
 +    }
 +}
@@ -2493,95 +3798,94 @@ index 000000000..94bc47873
 +}
 diff --git a/ggml/src/ggml-vulkan/vulkan-shaders/mul_mat_id_tb.comp b/ggml/src/ggml-vulkan/vulkan-shaders/mul_mat_id_tb.comp
 new file mode 100644
-index 000000000..66ec99a3d
+index 000000000..55a7ca485
 --- /dev/null
 +++ b/ggml/src/ggml-vulkan/vulkan-shaders/mul_mat_id_tb.comp
-@@ -0,0 +1,330 @@
+@@ -0,0 +1,229 @@
 +#version 450
 +
 +#extension GL_EXT_control_flow_attributes : require
-+#ifdef USE_INTEGER_DOT_PRODUCT
-+#extension GL_EXT_integer_dot_product : require
-+#else
 +#extension GL_EXT_shader_explicit_arithmetic_types_int16 : require
-+#extension GL_EXT_shader_explicit_arithmetic_types_float16 : require
-+#endif
 +#extension GL_KHR_shader_subgroup_basic : require
 +
-+// Multiplies trellis-coded matrices, see ggml_mul_mat_id_tb. An invocation decodes a row, or part of
-+// it, and multiplies it with up to NV vectors at once. Everything but the tile words and the state is
-+// uniform in a subgroup: the matrix, its rate, the tile, the step and the vectors.
++// V10 of mul_mat_id_tb.comp (MIT, like the original). Differences from V9:
++//  1. data_y holds the rotated vectors as f32. In V9 every lane of every wave repeated unpackSnorm4x8() of a value that
++//     is the same for the whole subgroup, 12 vector instructions per 4 weights and vector.
++//  2. The codebook is one word per entry in shared memory (4 KiB, V9: 8 KiB), rotated after the read. Its bytes are biased
++//     by 128 and must not be -128: then they are never 0, a sign flip (b ^ 0xFF) + 1 never carries into the next byte,
++//     and u8 -> f32 is one instruction per weight.
++//  3. The bias is taken out once per vector: sum((c + 128)*y) - 128*sum(y), the second term is in the header of data_y.
++//  4. The hash runs on two states at a time in 16-bit pairs (PACKED).
++// Needs mul_mat_id_tb_rot_v10.comp, y_stride = 16 + n_cols floats, and y strides in vec4 in the push constants.
 +
-+#define ROWS  64
++// If the compiler takes gl_SubgroupID for a value per invocation, the loads of y with SPLIT > 1 are not scalar loads and most
++// of the gain is lost. FORCE_UNIFORM tells it that the first tile is the same for a whole subgroup.
++
++#ifdef FORCE_UNIFORM
++#extension GL_KHR_shader_subgroup_ballot : require
++#endif
++
++#define PACKED
 +#define AHEAD 2  // words of the matrix that are requested in advance
 +
 +layout(constant_id = 0) const uint SPLIT = 1; // subgroups that share a row, each takes every SPLIT-th tile
 +layout(constant_id = 1) const uint NV = 1;
 +layout(constant_id = 2) const bool GROUPED = false; // vectors grouped by matrix, see count_experts.comp
-+
 +layout(constant_id = 3) const uint WG_SIZE = 64; // ROWS*SPLIT
 +layout(constant_id = 4) const uint BLOCK = 1; // vectors that are in scalar registers at a time
++layout(constant_id = 5) const uint ROWS = 64; // rows per workgroup, a multiple of 32
 +
 +layout(local_size_x_id = 3, local_size_y = 1, local_size_z = 1) in;
 +
 +shared float partial[SPLIT > 1 ? SPLIT*ROWS*NV : 1];
-+#ifdef USE_INTEGER_DOT_PRODUCT
-+shared uint  codebook[1024]; // a copy, so that the lookups do not wait for the matrix data that is on its way
-+#else
-+// Pre-unpacked fp16x4 codebook in LDS (8 KiB): avoids quarter-rate v_mul_lo_u32 and bitfieldExtract on RDNA1.
-+shared f16vec4 codebook_h16[NV > 8 ? 1024 : 1];
-+shared uvec2   codebook_u2[NV <= 8 ? 1024 : 1];
-+#endif
++shared uint  cb[1024];
 +
-+layout(binding = 0) readonly buffer Data     { uint  data_a[]; };
-+layout(binding = 1) readonly buffer Y        { uint  data_y[]; }; // see mul_mat_id_tb_rot.comp
-+layout(binding = 2) readonly buffer Ids      { uint  data_ids[]; };
-+layout(binding = 3) readonly buffer Index    { uint  data_index[]; };
-+layout(binding = 4) readonly buffer Scale    { float data_scale[]; };
-+layout(binding = 5) readonly buffer Codebook { uint  data_codebook[]; };
-+layout(binding = 6) writeonly buffer D       { float data_d[]; };
-+layout(binding = 7) readonly buffer Map      { uint  data_map[]; };
++layout(binding = 0) restrict readonly buffer Data     { uint  data_a[]; };
++layout(binding = 1) restrict readonly buffer Y        { vec4  data_y[]; }; // per vector: 4 vec4 of header, [0].x = 128*sum(y), then the values
++layout(binding = 2) restrict readonly buffer Ids      { uint  data_ids[]; };
++layout(binding = 3) restrict readonly buffer Index    { uint  data_index[]; };
++layout(binding = 4) restrict readonly buffer Scale    { float data_scale[]; };
++layout(binding = 5) restrict readonly buffer Codebook { uint  data_codebook[]; };
++layout(binding = 6) restrict writeonly buffer D       { float data_d[]; };
++layout(binding = 7) restrict readonly buffer Map      { uint  data_map[]; };
 +
 +layout(push_constant) uniform PushConstants {
 +    uint n_rows;
 +    uint n_tiles;       // tiles per row
 +    uint n_used;
 +    uint ids_stride;    // in elements
-+    uint y_stride_used; // in words, 0 to broadcast
++    uint y_stride_used; // in vec4, 0 to broadcast
 +    uint y_stride_token;
 +    uint d_stride_used; // in floats
 +    uint d_stride_token;
 +    uint map_rows;      // first vector of the grouped map
 +} p;
 +
-+// written so that Mesa turns them into a single instruction, s has to be less than 32
++#define Y_HEAD 4 // vec4
++
 +uint funnel_shift(uint hi, uint lo, uint s) {
 +    return s == 0 ? lo : ((hi << (32 - s)) | (lo >> s));
 +}
-+
-+// guard s == 0 to avoid shift-by-32 UB in GLSL/SPIR-V/MSL (s in {0, 8, 16, 24})
-+uint rotate_right(uint x, uint s) {
-+    return s == 0 ? x : ((x << (32 - s)) | (x >> s));
++// 4 weights + 128, from the 16 bits of a state after the hash
++vec4 weights(uint m) {
++    const uint mm  = (m << 16) | m;
++    const uint c0  = cb[m & 1023u];
++    const uint sh  = (m >> 11) & 24u;
++    const uint c   = (c0 >> sh) | (c0 << ((32u - sh) & 31u));
++    const uint neg = (bitfieldExtract(mm, 10, 4)*0x00204081u) & 0x01010101u;
++    const uint b   = (c ^ ((neg << 8) - neg)) + neg;
++    return vec4(float(b & 0xFFu), float((b >> 8) & 0xFFu), float((b >> 16) & 0xFFu), float(b >> 24));
 +}
-+
-+#ifdef USE_INTEGER_DOT_PRODUCT
-+int dot4_i8(int a, int b) {
-+    return dotPacked4x8EXT(a, b);
-+}
-+#else
-+int dot4_i8(int a, int b) {
-+    return bitfieldExtract(a,  0, 8) * bitfieldExtract(b,  0, 8)
-+         + bitfieldExtract(a,  8, 8) * bitfieldExtract(b,  8, 8)
-+         + bitfieldExtract(a, 16, 8) * bitfieldExtract(b, 16, 8)
-+         + bitfieldExtract(a, 24, 8) * bitfieldExtract(b, 24, 8);
-+}
-+#endif
 +
 +void main() {
 +    // needs full subgroups of at most ROWS invocations if SPLIT > 1
 +    const uint first = SPLIT > 1 ? gl_SubgroupID*gl_SubgroupSize : 0;
 +    const uint local = SPLIT > 1 ? first + gl_SubgroupInvocationID : gl_LocalInvocationIndex;
++#ifdef FORCE_UNIFORM
++    const uint part  = SPLIT > 1 ? subgroupBroadcastFirst(first/ROWS) : 0;
++#else
 +    const uint part  = first/ROWS;
++#endif
 +    const uint row   = min(gl_WorkGroupID.x*ROWS + local%ROWS, p.n_rows - 1);
 +    const bool valid = gl_WorkGroupID.x*ROWS + local%ROWS < p.n_rows;
 +    const uint group = gl_WorkGroupID.y;
@@ -2599,9 +3903,7 @@ index 000000000..66ec99a3d
 +        n = data_map[2 + 2*group];
 +        [[unroll]] for (uint v = 0; v < NV; ++v) {
 +            const uint id    = data_map[p.map_rows + group*NV + min(v, n - 1)];
-+            const uint used  = id & 0xFFFF;
-+            const uint token = id >> 16;
-+            y_off[v] = token*p.y_stride_token + used*p.y_stride_used;
++            y_off[v] = (id >> 16)*p.y_stride_token + (id & 0xFFFF)*p.y_stride_used;
 +        }
 +    } else {
 +        const uint token = group / p.n_used;
@@ -2612,20 +3914,8 @@ index 000000000..66ec99a3d
 +    }
 +
 +    for (uint i = gl_LocalInvocationIndex; i < 1024; i += WG_SIZE) {
-+#ifdef USE_INTEGER_DOT_PRODUCT
-+        codebook[i] = data_codebook[i];
-+#else
-+        const int c = int(data_codebook[i]);
-+        const float c0 = float(bitfieldExtract(c,  0, 8));
-+        const float c1 = float(bitfieldExtract(c,  8, 8));
-+        const float c2 = float(bitfieldExtract(c, 16, 8));
-+        const float c3 = float(bitfieldExtract(c, 24, 8));
-+        if (NV <= 8) {
-+            codebook_u2[i] = uvec2(packHalf2x16(vec2(c0, c1)), packHalf2x16(vec2(c2, c3)));
-+        } else {
-+            codebook_h16[i] = f16vec4(float16_t(c0), float16_t(c1), float16_t(c2), float16_t(c3));
-+        }
-+#endif
++        const uint c = data_codebook[i] ^ 0x80808080u; // int8 -> c + 128
++        cb[i] = c;
 +    }
 +    barrier();
 +
@@ -2641,18 +3931,6 @@ index 000000000..66ec99a3d
 +    }
 +
 +    for (uint tile = part; tile < p.n_tiles; tile += SPLIT) {
-+#ifdef USE_INTEGER_DOT_PRODUCT
-+        int isum[NV];
-+        [[unroll]] for (uint v = 0; v < NV; ++v) {
-+            isum[v] = 0;
-+        }
-+#else
-+        float fsum[NV];
-+        [[unroll]] for (uint v = 0; v < NV; ++v) {
-+            fsum[v] = 0.0;
-+        }
-+#endif
-+
 +        // The last 3 words read. The first steps of an even rate wrap around to the end of the tile.
 +        uint w2 = data_a[base + 32*(n_words - 2)];
 +        uint w1 = data_a[base + 32*(n_words - 1)];
@@ -2682,116 +3960,42 @@ index 000000000..66ec99a3d
 +            const uint lo = funnel_shift(w1, w0, shift);
 +            const uint hi = funnel_shift(w2, w1, shift);
 +
-+#ifdef USE_INTEGER_DOT_PRODUCT
-+            int w[4];
-+            [[unroll]] for (uint i = 0; i < 4; ++i) {
-+                // 16-bit arithmetic: the bits above are garbage, and are cut off before they matter
-+                uint m = funnel_shift(hi, lo, (3 - i)*rate);
-+                m ^= bitfieldExtract(m, 8, 8);
-+                m  = (m & 0xFFFF)*0x88B5;
-+                m ^= bitfieldExtract(m, 7, 9);
-+                m  = (m & 0xFFFF)*0xDB2D;
-+                m ^= bitfieldExtract(m, 9, 7);
-+
-+                const uint c = codebook[m & 1023];
-+
-+                // -c = ~c + 1 in the bytes with their sign bit set, added without carry into the next byte
-+                const uint neg = (bitfieldExtract(m, 10, 4)*0x00204081) & 0x01010101;
-+                const uint inv = rotate_right(c, bitfieldExtract(m, 14, 2)*8) ^ ((neg << 8) - neg);
-+                const int  w_i = int(((inv & 0x7F7F7F7F) + neg) ^ (inv & 0x80808080));
-+
-+                if (NV == 1) {
-+                    isum[0] += dot4_i8(w_i, int(data_y[y_off[0] + 4 + tile*144 + t + i]));
-+                } else {
-+                    w[i] = w_i;
-+                }
-+            }
-+            if (NV > 1) {
-+                // skip the unused part of a group. This also limits the vectors that are in scalar registers at a time
-+                [[unroll]] for (uint b = 0; b < NV; b += BLOCK) {
-+                    if (b < n) {
-+                        [[unroll]] for (uint v = b; v < min(b + BLOCK, NV); ++v) {
-+                            [[unroll]] for (uint i = 0; i < 4; ++i) {
-+                                isum[v] += dot4_i8(w[i], int(data_y[y_off[v] + 4 + tile*144 + t + i]));
-+                            }
-+                        }
-+                    }
-+                }
++            vec4 w[4];
++#ifdef PACKED
++            [[unroll]] for (uint i = 0; i < 4; i += 2) {
++                u16vec2 m = u16vec2(uint16_t(funnel_shift(hi, lo, (3 - i)*rate)), uint16_t(i == 2 ? lo : funnel_shift(hi, lo, (2 - i)*rate)));
++                m ^= m >> uint16_t(8);
++                m *= uint16_t(0x88B5u);
++                m ^= m >> uint16_t(7);
++                m *= uint16_t(0xDB2Du);
++                m ^= m >> uint16_t(9);
++                w[i]     = weights(uint(m.x));
++                w[i + 1] = weights(uint(m.y));
 +            }
 +#else
-+            vec4    wf[NV > 1 && NV <= 8 ? 4 : 1];
-+            f16vec4 wf_h[NV > 8 ? 4 : 1];
 +            [[unroll]] for (uint i = 0; i < 4; ++i) {
-+                // Pure uint16 trellis hash: lowers to full-rate v_mul_lo_u16 on RDNA1 (vs quarter-rate u32 mul).
-+                uint16_t m16 = uint16_t(funnel_shift(hi, lo, (3 - i)*rate));
-+                m16 ^= m16 >> uint16_t(8);
-+                m16 *= uint16_t(0x88B5u);
-+                m16 ^= m16 >> uint16_t(7);
-+                m16 *= uint16_t(0xDB2Du);
-+                m16 ^= m16 >> uint16_t(9);
-+                const uint m = uint(m16);
-+                const uint rot = m >> 14;
-+                const uint sgn = (m >> 10) & 0xFu;
-+
-+                if (NV <= 8) {
-+                    // Branchless XOR path: fastest for tb (NV=1) and tb_few (NV=8) draft verify.
-+                    const uvec2 h = codebook_u2[m & 1023u];
-+                    uint lo_h = (rot & 1u) != 0u ? ((h.x >> 16) | (h.y << 16)) : h.x;
-+                    uint hi_h = (rot & 1u) != 0u ? ((h.y >> 16) | (h.x << 16)) : h.y;
-+                    if ((rot & 2u) != 0u) {
-+                        const uint tmp = lo_h; lo_h = hi_h; hi_h = tmp;
-+                    }
-+                    lo_h ^= ((sgn & 1u) << 15) | ((sgn & 2u) << 30);
-+                    hi_h ^= ((sgn & 4u) << 13) | ((sgn & 8u) << 28);
-+                    const vec4 wv = vec4(unpackHalf2x16(lo_h), unpackHalf2x16(hi_h));
-+                    if (NV == 1) {
-+                        fsum[0] += dot(wv, unpackSnorm4x8(data_y[y_off[0] + 4 + tile*144 + t + i]));
-+                    } else {
-+                        wf[i] = wv;
-+                    }
-+                } else {
-+                    // Packed f16vec4 path: halves VGPRs for tb_grouped (NV=32) prefill (+23% GFLOPS).
-+                    f16vec4 h = codebook_h16[m & 1023u];
-+                    if ((rot & 1u) != 0u) h = h.yzwx;
-+                    if ((rot & 2u) != 0u) h = h.zwxy;
-+                    h = f16vec4(
-+                        (sgn & 1u) != 0u ? -h.x : h.x,
-+                        (sgn & 2u) != 0u ? -h.y : h.y,
-+                        (sgn & 4u) != 0u ? -h.z : h.z,
-+                        (sgn & 8u) != 0u ? -h.w : h.w);
-+                    wf_h[i] = h;
-+                }
++                uint16_t m = uint16_t(i == 3 ? lo : funnel_shift(hi, lo, (3 - i)*rate));
++                m ^= m >> uint16_t(8);
++                m *= uint16_t(0x88B5u);
++                m ^= m >> uint16_t(7);
++                m *= uint16_t(0xDB2Du);
++                m ^= m >> uint16_t(9);
++                w[i] = weights(uint(m));
 +            }
-+            if (NV > 1 && NV <= 8) {
-+                [[unroll]] for (uint b = 0; b < NV; b += BLOCK) {
-+                    if (b < n) {
-+                        [[unroll]] for (uint v = b; v < min(b + BLOCK, NV); ++v) {
-+                            [[unroll]] for (uint i = 0; i < 4; ++i) {
-+                                fsum[v] += dot(wf[i], unpackSnorm4x8(data_y[y_off[v] + 4 + tile*144 + t + i]));
-+                            }
-+                        }
-+                    }
-+                }
-+            } else if (NV > 8) {
-+                [[unroll]] for (uint b = 0; b < NV; b += BLOCK) {
-+                    if (b < n) {
-+                        [[unroll]] for (uint v = b; v < min(b + BLOCK, NV); ++v) {
-+                            [[unroll]] for (uint i = 0; i < 4; ++i) {
-+                                fsum[v] += dot(vec4(wf_h[i]), unpackSnorm4x8(data_y[y_off[v] + 4 + tile*144 + t + i]));
-+                            }
-+                        }
++#endif
++            // skip the unused part of a group. This also limits the vectors that are in scalar registers at a time
++            [[unroll]] for (uint b = 0; b < NV; b += BLOCK) {
++                if (b < n) {
++                    [[unroll]] for (uint v = b; v < min(b + BLOCK, NV); ++v) {
++                        const uint yo = y_off[v] + Y_HEAD + tile*144 + t;
++                        const vec4 y0 = data_y[yo], y1 = data_y[yo + 1], y2 = data_y[yo + 2], y3 = data_y[yo + 3];
++                        sum[v] = fma(w[0].x, y0.x, sum[v]); sum[v] = fma(w[0].y, y0.y, sum[v]); sum[v] = fma(w[0].z, y0.z, sum[v]); sum[v] = fma(w[0].w, y0.w, sum[v]);
++                        sum[v] = fma(w[1].x, y1.x, sum[v]); sum[v] = fma(w[1].y, y1.y, sum[v]); sum[v] = fma(w[1].z, y1.z, sum[v]); sum[v] = fma(w[1].w, y1.w, sum[v]);
++                        sum[v] = fma(w[2].x, y2.x, sum[v]); sum[v] = fma(w[2].y, y2.y, sum[v]); sum[v] = fma(w[2].z, y2.z, sum[v]); sum[v] = fma(w[2].w, y2.w, sum[v]);
++                        sum[v] = fma(w[3].x, y3.x, sum[v]); sum[v] = fma(w[3].y, y3.y, sum[v]); sum[v] = fma(w[3].z, y3.z, sum[v]); sum[v] = fma(w[3].w, y3.w, sum[v]);
 +                    }
 +                }
 +            }
-+#endif
-+        }
-+        [[unroll]] for (uint v = 0; v < NV; ++v) {
-+#ifdef USE_INTEGER_DOT_PRODUCT
-+            sum[v] += float(isum[v])*uintBitsToFloat(data_y[y_off[v] + tile]);
-+#else
-+            // unpackSnorm4x8 divides int8 in [-127, 127] by 127.0 exactly; compensate once per tile.
-+            sum[v] += fsum[v]*(127.0*uintBitsToFloat(data_y[y_off[v] + tile]));
-+#endif
 +        }
 +        base += SPLIT*32*n_words;
 +    }
@@ -2823,40 +4027,45 @@ index 000000000..66ec99a3d
 +                const uint id = data_map[p.map_rows + group*NV + v];
 +                d_off = (id >> 16)*p.d_stride_token + (id & 0xFFFF)*p.d_stride_used;
 +            }
-+            data_d[d_off + row] = sum[v]*scale;
++            data_d[d_off + row] = (sum[v] - data_y[y_off[v]].x)*scale;
 +        }
 +    }
 +}
 diff --git a/ggml/src/ggml-vulkan/vulkan-shaders/mul_mat_id_tb_rot.comp b/ggml/src/ggml-vulkan/vulkan-shaders/mul_mat_id_tb_rot.comp
 new file mode 100644
-index 000000000..76773e5d0
+index 000000000..c622d3b25
 --- /dev/null
 +++ b/ggml/src/ggml-vulkan/vulkan-shaders/mul_mat_id_tb_rot.comp
-@@ -0,0 +1,104 @@
+@@ -0,0 +1,121 @@
 +#version 450
 +
 +#extension GL_EXT_control_flow_attributes : require
 +
-+// Rotates the vectors of ggml_mul_mat_id_tb and ggml_inkling2_nf, y = (Q x H) (sign * x), and quantizes them to int8
-+// with a scale per TILE values.
++// V10 of mul_mat_id_tb_rot.comp (MIT, like the original).
++// Rotates the vectors of ggml_mul_mat_id_tb and ggml_inkling2_nf, y = (Q x H) (sign * x), and writes them as f32.
++// No int8 quantization, so no peak, no atomicMax, no rounding. HEAD words of header: [0] = 128*sum(y).
 +// A workgroup takes one vector.
++// SITU_FUSION: with the optional activation in front, as in opt-12 of danslo/neutrino2-vulkan. Needs a fifth buffer.
 +
 +layout(constant_id = 0) const uint N = 2304;
-+
 +layout(constant_id = 1) const uint NQ   = 9;
-+layout(constant_id = 2) const uint TILE = 576;
-+layout(constant_id = 3) const uint HEAD = 4; // words for the scales, at least N/TILE
-+
-+#define WG 256
++layout(constant_id = 2) const uint HEAD = 16;
++layout(constant_id = 3) const uint WG   = 256;
++#ifdef SITU_FUSION
++layout(constant_id = 4) const bool SITU = false; // x is the output of inkling2_situ.comp, computed here
++#endif
 +
 +const uint NH = N / NQ; // a power of 2
 +
-+layout(local_size_x = WG, local_size_y = 1, local_size_z = 1) in;
++layout(local_size_x_id = 3, local_size_y = 1, local_size_z = 1) in;
 +
 +layout(binding = 0) readonly buffer B    { float data_b[]; };
 +layout(binding = 1) readonly buffer Sign { float data_sign[]; };
 +layout(binding = 2) readonly buffer Q    { float data_q[]; };
-+layout(binding = 3) writeonly buffer Y   { uint  data_y[]; }; // per vector: HEAD scales, N/4 words
++layout(binding = 3) writeonly buffer Y   { float data_y[]; };
++#ifdef SITU_FUSION
++layout(binding = 4) readonly buffer W    { float data_w[]; }; // for SITU, a weight per vector
++#endif
 +
 +layout(push_constant) uniform PushConstants {
 +    uint  n_b;
@@ -2864,10 +4073,13 @@ index 000000000..76773e5d0
 +    uint  b_stride_token;
 +    uint  y_stride;
 +    float norm;
++#ifdef SITU_FUSION
++    float beta;
++    float lb;
++#endif
 +} p;
 +
 +shared float x[N];
-+shared uint  peak[HEAD];
 +
 +void main() {
 +    const uint id    = gl_LocalInvocationIndex;
@@ -2876,10 +4088,30 @@ index 000000000..76773e5d0
 +    const uint y_off = gl_WorkGroupID.x*p.y_stride;
 +
 +    for (uint i = id; i < N; i += WG) {
++#ifdef SITU_FUSION
++        if (SITU) {
++            const float g = data_b[b_off + i];
++            const float u = data_b[b_off + N + i];
++            // the tanh of some drivers overflows for large inputs
++            const float act = p.beta*tanh(clamp(g/p.beta, -20.0, 20.0))/(1.0 + exp(-g));
++            x[i] = act*p.lb*tanh(clamp(u/p.lb, -20.0, 20.0))*data_w[gl_WorkGroupID.x]*data_sign[i];
++        } else
++#endif
 +        x[i] = data_b[b_off + i]*data_sign[i];
 +    }
-+    for (uint i = id; i < HEAD; i += WG) {
-+        peak[i] = 0;
++    barrier();
++
++    // The outputs of a Hadamard transform add up to NH times its first input, so the sum of y needs no reduction
++    if (id == 0) {
++        float s = 0.0;
++        [[unroll]] for (uint k = 0; k < NQ; ++k) {
++            float q = 0.0;
++            [[unroll]] for (uint i = 0; i < NQ; ++i) {
++                q += data_q[i*NQ + k];
++            }
++            s += q*x[k*NH];
++        }
++        data_y[y_off] = 128.0*float(NH)*p.norm*s;
 +    }
 +    barrier();
 +
@@ -2911,6 +4143,7 @@ index 000000000..76773e5d0
 +        barrier();
 +    }
 +
++    // the last step writes straight to the buffer
 +    for (uint h = id; h < NH; h += WG) {
 +        float col[NQ];
 +        [[unroll]] for (uint k = 0; k < NQ; ++k) {
@@ -2921,24 +4154,234 @@ index 000000000..76773e5d0
 +            [[unroll]] for (uint k = 0; k < NQ; ++k) {
 +                s += data_q[i*NQ + k]*col[k];
 +            }
-+            x[i*NH + h] = s;
-+            atomicMax(peak[(i*NH + h)/TILE], floatBitsToUint(abs(s)));
++            data_y[y_off + HEAD + i*NH + h] = s;
 +        }
 +    }
-+    barrier();
-+
-+    for (uint i = id; i < HEAD; i += WG) {
-+        data_y[y_off + i] = floatBitsToUint(uintBitsToFloat(peak[i])/127.0);
-+    }
-+    for (uint i = id; i < N/4; i += WG) {
-+        const float m   = uintBitsToFloat(peak[4*i/TILE]);
-+        const float inv = m > 0.0 ? 127.0/m : 0.0;
-+        const ivec4 v   = ivec4(roundEven(vec4(x[4*i], x[4*i + 1], x[4*i + 2], x[4*i + 3])*inv)) & 0xFF;
-+        data_y[y_off + HEAD + i] = uint(v.x | (v.y << 8) | (v.z << 16) | (v.w << 24));
-+    }
 +}
+diff --git a/ggml/src/ggml-vulkan/vulkan-shaders/topk_argsort.comp b/ggml/src/ggml-vulkan/vulkan-shaders/topk_argsort.comp
+index 49d4ab8e7..3217db0b6 100644
+--- a/ggml/src/ggml-vulkan/vulkan-shaders/topk_argsort.comp
++++ b/ggml/src/ggml-vulkan/vulkan-shaders/topk_argsort.comp
+@@ -23,6 +23,8 @@ layout (push_constant) uniform parameter {
+     uint nrows;
+     uint first_pass;
+     uint last_pass;
++    uint a_offset;
++    uint d_offset;
+ } p;
+ 
+ // pairs of (gid, value)
+@@ -35,7 +37,7 @@ void topk(bool needs_bounds_check, const uint row) {
+     if (gl_GlobalInvocationID.x < p.ncols_input) {
+         if (p.first_pass != 0) {
+             const uint row_offset = row * p.ncols_input;
+-            dst_row[col] = ivec2(gl_GlobalInvocationID.x, floatBitsToInt(data_a[row_offset + gl_GlobalInvocationID.x]));
++            dst_row[col] = ivec2(gl_GlobalInvocationID.x, floatBitsToInt(data_a[p.a_offset + row_offset + gl_GlobalInvocationID.x]));
+         } else {
+             const uint row_offset = row * p.ncols_input;
+             dst_row[col] = data_s[row_offset + gl_GlobalInvocationID.x];
+@@ -52,7 +54,7 @@ void topk(bool needs_bounds_check, const uint row) {
+                 ivec2 a = dst_row[col];
+                 ivec2 b = dst_row[col + s];
+                 if (a.x >= p.orig_ncols ||
+-                    b.x < p.orig_ncols && b.y > a.y) {
++                    b.x < p.orig_ncols && intBitsToFloat(b.y) > intBitsToFloat(a.y)) {
+                     dst_row[col] = b;
+                 }
+             }
+@@ -89,7 +91,7 @@ void topk(bool needs_bounds_check, const uint row) {
+         if (p.last_pass != 0) {
+             if (gl_GlobalInvocationID.x < p.ncols_input) {
+                 const uint row_offset = row * p.k;
+-                data_d[row_offset + col] = dst_row[col].x;
++                data_d[p.d_offset + row_offset + col] = dst_row[col].x;
+             }
+         } else {
+             if (gl_WorkGroupID.x * p.k + col < p.ncols_output) {
+diff --git a/ggml/src/ggml-vulkan/vulkan-shaders/topk_moe.comp b/ggml/src/ggml-vulkan/vulkan-shaders/topk_moe.comp
+index c8fa332c4..dd4a69404 100644
+--- a/ggml/src/ggml-vulkan/vulkan-shaders/topk_moe.comp
++++ b/ggml/src/ggml-vulkan/vulkan-shaders/topk_moe.comp
+@@ -2,7 +2,6 @@
+ 
+ #extension GL_EXT_control_flow_attributes : require
+ #extension GL_KHR_shader_subgroup_basic : enable
+-#extension GL_KHR_shader_subgroup_arithmetic : enable
+ #extension GL_KHR_shader_subgroup_shuffle : enable
+ 
+ #include "types.glsl"
+@@ -45,11 +44,26 @@ layout (binding = 1, std430) readonly buffer BiasProbs {float bias[];};
+ layout (binding = 2, std430) writeonly buffer Weights {float weights[];};
+ layout (binding = 3, std430) writeonly buffer Ids {uint ids[];};
+ 
+-const float INFINITY = 1.0 / 0.0;
++// Finite sentinel safe under Metal fast-math (-ffinite-math-only) where 1.0/0.0 can produce NaN/Inf.
++const float NEG_BIG = -3.4e38;
++
++float warp_max(float v) {
++    [[unroll]] for (uint mask = WARP_SIZE / 2; mask > 0; mask >>= 1) {
++        v = max(v, subgroupShuffleXor(v, mask));
++    }
++    return v;
++}
++
++float warp_sum(float v) {
++    [[unroll]] for (uint mask = WARP_SIZE / 2; mask > 0; mask >>= 1) {
++        v += subgroupShuffleXor(v, mask);
++    }
++    return v;
++}
+ 
+ // Warp-local softmax used for both the pre-top-k logits and the post-top-k delayed path.
+ void softmax_warp_inplace(inout float vals[experts_per_thread], const uint limit, const uint lane, const bool use_limit) {
+-    float max_val = -INFINITY;
++    float max_val = NEG_BIG;
+ 
+     [[unroll]]
+     for (int i = 0; i < experts_per_thread; i++) {
+@@ -60,7 +74,7 @@ void softmax_warp_inplace(inout float vals[experts_per_thread], const uint limit
+         }
+     }
+ 
+-    max_val = subgroupMax(max_val);
++    max_val = warp_max(max_val);
+ 
+     float sum = 0.f;
+ 
+@@ -77,7 +91,7 @@ void softmax_warp_inplace(inout float vals[experts_per_thread], const uint limit
+         }
+     }
+ 
+-    sum = subgroupAdd(sum);
++    sum = warp_sum(sum);
+ 
+     const float inv_sum = 1.0f / sum;
+ 
+@@ -106,13 +120,13 @@ void main() {
+     float probs[experts_per_thread];
+     [[unroll]]
+     for (int i = 0; i < experts_per_thread; i++) {
+-        probs[i] = -INFINITY;
++        probs[i] = NEG_BIG;
+     }
+ 
+     [[unroll]]
+     for (uint i = 0; i < n_experts; i += WARP_SIZE) {
+         const uint expert = i + lane;
+-        probs[i / WARP_SIZE] = (n_experts % WARP_SIZE == 0 || expert < n_experts) ? logits[logits_offset + expert] : -INFINITY;
++        probs[i / WARP_SIZE] = (n_experts % WARP_SIZE == 0 || expert < n_experts) ? logits[logits_offset + expert] : NEG_BIG;
+     }
+ 
+     if (gating_func == GATING_FUNC_SOFTMAX) {
+@@ -121,14 +135,15 @@ void main() {
+         [[unroll]]
+         for (uint i = 0; i < n_experts; i += WARP_SIZE) {
+             const uint expert = i + lane;
+-            probs[i / WARP_SIZE] = (n_experts % WARP_SIZE == 0 || expert < n_experts) ? 1.f / (1.f + exp(-probs[i / WARP_SIZE])) : -INFINITY;
++            const float x = clamp(probs[i / WARP_SIZE], -30.0f, 30.0f);
++            probs[i / WARP_SIZE] = (n_experts % WARP_SIZE == 0 || expert < n_experts) ? 1.f / (1.f + exp(-x)) : NEG_BIG;
+         }
+     } else if (gating_func == GATING_FUNC_SQRT_SOFTPLUS) {
+         [[unroll]]
+         for (uint i = 0; i < n_experts; i += WARP_SIZE) {
+             const uint expert = i + lane;
+             const float val = probs[i / WARP_SIZE];
+-            probs[i / WARP_SIZE] = (n_experts % WARP_SIZE == 0 || expert < n_experts) ? sqrt(val > 20.0f ? val : log1p(exp(val))) : -INFINITY;
++            probs[i / WARP_SIZE] = (n_experts % WARP_SIZE == 0 || expert < n_experts) ? sqrt(val > 20.0f ? val : log1p(exp(val))) : NEG_BIG;
+         }
+     }
+ 
+@@ -137,7 +152,7 @@ void main() {
+         [[unroll]]
+         for (uint i = 0; i < n_experts; i += WARP_SIZE) {
+             const uint expert = i + lane;
+-            selection_probs[i / WARP_SIZE] = (n_experts % WARP_SIZE == 0 || expert < n_experts) ? probs[i / WARP_SIZE] + bias[bias_offset + expert] : -INFINITY;
++            selection_probs[i / WARP_SIZE] = (n_experts % WARP_SIZE == 0 || expert < n_experts) ? probs[i / WARP_SIZE] + bias[bias_offset + expert] : NEG_BIG;
+         }
+     } else {
+         [[unroll]]
+@@ -191,7 +206,7 @@ void main() {
+         }
+ 
+         if ((max_expert & (WARP_SIZE - 1)) == lane) {
+-            selection_probs[max_expert / WARP_SIZE] = -INFINITY;
++            selection_probs[max_expert / WARP_SIZE] = NEG_BIG;
+ 
+             ids[ids_offset + k] = max_expert;
+             wt_sum += max_val;
+@@ -199,7 +214,7 @@ void main() {
+     }
+ 
+     if (with_norm != 0) {
+-        wt_sum              = subgroupAdd(wt_sum);
++        wt_sum              = warp_sum(wt_sum);
+         wt_sum              = clamp(wt_sum, clamp_min, clamp_max) + norm_bias;
+         const float inv_sum = 1.0f / wt_sum;
+ 
+diff --git a/ggml/src/ggml-vulkan/vulkan-shaders/topk_nary_search.comp b/ggml/src/ggml-vulkan/vulkan-shaders/topk_nary_search.comp
+index 3f6296bda..affa2c874 100644
+--- a/ggml/src/ggml-vulkan/vulkan-shaders/topk_nary_search.comp
++++ b/ggml/src/ggml-vulkan/vulkan-shaders/topk_nary_search.comp
+@@ -29,6 +29,8 @@ layout (push_constant) uniform parameter {
+     uint nrows;
+     uint first_pass;
+     uint last_pass;
++    uint a_offset;
++    uint d_offset;
+ } p;
+ 
+ // pairs of (gid, value)
+@@ -62,7 +64,7 @@ void topk(const uint row) {
+             const uint row_offset = row * p.ncols_input;
+             // NaN ranks lowest, like -inf, so that every value has a place in
+             // the ordering the search below counts
+-            float a = float(data_a[row_offset + gl_GlobalInvocationID.x]);
++            float a = float(data_a[p.a_offset + row_offset + gl_GlobalInvocationID.x]);
+             if (isnan(a)) {
+                 a = uintBitsToFloat(0xFF800000);
+             }
+@@ -240,7 +242,7 @@ void topk(const uint row) {
+         if (p.last_pass != 0) {
+             if (gl_GlobalInvocationID.x < p.ncols_input) {
+                 const uint row_offset = row * p.k;
+-                data_d[row_offset + tid] = dst_row[tid].x;
++                data_d[p.d_offset + row_offset + tid] = dst_row[tid].x;
+             }
+         } else {
+             if (gl_WorkGroupID.x * p.k + tid < p.ncols_output) {
+diff --git a/ggml/src/ggml-vulkan/vulkan-shaders/topk_radix_select.comp b/ggml/src/ggml-vulkan/vulkan-shaders/topk_radix_select.comp
+index 4ba656ec9..5726d1f25 100644
+--- a/ggml/src/ggml-vulkan/vulkan-shaders/topk_radix_select.comp
++++ b/ggml/src/ggml-vulkan/vulkan-shaders/topk_radix_select.comp
+@@ -32,6 +32,8 @@ layout (push_constant) uniform parameter {
+     uint n_tps;    // QSA only
+     uint n_blocks; // QSA only
+     uint n_stream; // QSA only
++    uint a_offset;
++    uint d_offset;
+ } p;
+ 
+ #define RADIX_BITS 8
+@@ -72,7 +74,7 @@ float gather(uint row, uint i) {
+ 
+ float load(uint row, uint i, bool first) {
+     if (QSA == 0) {
+-        return data_a[row * p.ncols + i];
++        return data_a[p.a_offset + row * p.ncols + i];
+     }
+     // materialize the scattered gather on the first pass and reuse it after; each
+     // invocation only touches its own scratch entries, so no barrier is needed
+@@ -89,7 +91,7 @@ float load(uint row, uint i, bool first) {
+ void topk(const uint row) {
+     const uint tid = gl_LocalInvocationID.x;
+     const uint ncols = p.ncols;
+-    const uint row_out = row * p.k;
++    const uint row_out = p.d_offset + row * p.k;
+ 
+     uint prefix  = 0;     // fixed high bits of the threshold key
+     uint desired = p.k;   // count still needed from the candidate range
 diff --git a/ggml/src/ggml-vulkan/vulkan-shaders/vulkan-shaders-gen.cpp b/ggml/src/ggml-vulkan/vulkan-shaders/vulkan-shaders-gen.cpp
-index a905b7c87..b716e4805 100644
+index a905b7c87..263d94304 100644
 --- a/ggml/src/ggml-vulkan/vulkan-shaders/vulkan-shaders-gen.cpp
 +++ b/ggml/src/ggml-vulkan/vulkan-shaders/vulkan-shaders-gen.cpp
 @@ -861,7 +861,7 @@ void process_shaders() {
@@ -2950,12 +4393,12 @@ index a905b7c87..b716e4805 100644
              string_to_spv("dequant_" + tname + "_transpose", "dequant_" + tname + ".comp", merge_maps(base_dict, {{data_a_key, "1"}, {"D_TYPE", "float16_t"}, {"DEQUANT_TRANSPOSE", "1"}}));
          }
  
-@@ -1274,6 +1274,23 @@ void process_shaders() {
+@@ -1274,6 +1274,20 @@ void process_shaders() {
  #endif
  
      string_to_spv("ssm_conv_f32", "ssm_conv.comp", {{"A_TYPE", "float"}});
 +    string_to_spv("mul_mat_id_tb_rot", "mul_mat_id_tb_rot.comp", {});
-+    string_to_spv("mul_mat_id_tb", "mul_mat_id_tb.comp", {});
++    string_to_spv("mul_mat_id_tb", "mul_mat_id_tb.comp", {{"FORCE_UNIFORM", "1"}});
 +    string_to_spv("inkling2_mix", "inkling2_mix.comp", {});
 +    string_to_spv("inkling2_situ", "inkling2_situ.comp", {});
 +    string_to_spv("inkling2_conv", "inkling2_conv.comp", {});
@@ -2965,12 +4408,9 @@ index a905b7c87..b716e4805 100644
 +    string_to_spv("inkling2_ctrl_down", "inkling2_ctrl_down.comp", {});
 +    string_to_spv("inkling2_ctrl_down1", "inkling2_ctrl_down1.comp", {});
 +    string_to_spv("inkling2_ctrl_gate", "inkling2_ctrl_gate.comp", {});
-+    string_to_spv("inkling2_nf", "inkling2_nf.comp", {});
++    string_to_spv("inkling2_nf", "inkling2_nf.comp", {{"FORCE_UNIFORM", "1"}});
++    string_to_spv("inkling2_nf_eora", "inkling2_nf.comp", {{"EORA", "1"}, {"FORCE_UNIFORM", "1"}});
 +    string_to_spv("inkling2_unsort", "inkling2_unsort.comp", {});
-+#if defined(GGML_VULKAN_INTEGER_DOT_GLSLC_SUPPORT)
-+    string_to_spv("mul_mat_id_tb_dot", "mul_mat_id_tb.comp", {{"USE_INTEGER_DOT_PRODUCT", "1"}});
-+    string_to_spv("inkling2_nf_dot", "inkling2_nf.comp", {{"USE_INTEGER_DOT_PRODUCT", "1"}});
-+#endif
  
      string_to_spv("topk_moe_f32", "topk_moe.comp", {});
  
@@ -3405,8 +4845,22 @@ index 9e7eb99aa..61e8f5aa6 100644
      LLM_TENSOR_LILICORR_TOKEN_PROJ,
      LLM_TENSOR_LILICORR_PASS_HIDDEN_PROJ,
      LLM_TENSOR_LILICORR_SLOT_EMBD,
+diff --git a/src/llama-context.cpp b/src/llama-context.cpp
+index 8de28ed38..935b792fb 100644
+--- a/src/llama-context.cpp
++++ b/src/llama-context.cpp
+@@ -320,7 +320,8 @@ llama_context::llama_context(
+ 
+     cparams.n_ubatch = std::min(cparams.n_batch, params.n_ubatch == 0 ? params.n_batch : params.n_ubatch);
+ 
+-    cparams.n_outputs_max = params.n_outputs_max == 0 || llama_model_has_encoder(&model) ? cparams.n_batch : params.n_outputs_max;
++    const bool is_dflash_arch = model.arch == LLM_ARCH_DFLASH;
++    cparams.n_outputs_max = params.n_outputs_max == 0 || (llama_model_has_encoder(&model) && !is_dflash_arch) ? cparams.n_batch : params.n_outputs_max;
+     cparams.n_outputs_max_per_seq = params.n_outputs_max_per_seq == 0 ?
+             cparams.n_outputs_max : std::min(params.n_outputs_max_per_seq, cparams.n_outputs_max);
+ 
 diff --git a/src/llama-graph.cpp b/src/llama-graph.cpp
-index e14fd2a86..eb5872fbe 100644
+index e14fd2a86..f7dcda41a 100644
 --- a/src/llama-graph.cpp
 +++ b/src/llama-graph.cpp
 @@ -1987,7 +1987,10 @@ ggml_tensor * llm_graph_context::build_lora_mm_id(
@@ -3483,6 +4937,44 @@ index e14fd2a86..eb5872fbe 100644
          experts = ggml_mul(ctx0, experts, weights);
          cb(experts, "ffn_moe_weighted", il);
      }
+@@ -4366,14 +4388,16 @@ void llm_graph_context::build_conv_state_store(
+     const int64_t K  = (int64_t) cparams.n_rs_seq + 1;
+     const int64_t Kw = std::min(n, K);
+ 
+-    // each conv layer builds its own slot order {K-1, ..., 0}, on the device of the layer, and takes its tail
+-    // {Kw-1, ..., 0}; the size K never depends on the ubatch, so the reserved graph covers them all
+-    ggml_tensor * s_slot_rev = ggml_arange(ctx0, 0.0f, (float) K, 1.0f);
+-    s_slot_rev = ggml_scale_bias(ctx0, s_slot_rev, -1.0f, (float) (K - 1));
+-    s_slot_rev = ggml_cast(ctx0, s_slot_rev, GGML_TYPE_I32);
+-    cb(s_slot_rev, "s_slot_rev", -1);
++    // the slot order {K-1, ..., 0} is a constant that all convolutions share, each takes its tail {Kw-1, ..., 0}
++    // the size K never depends on the ubatch, so the reserved graph covers them all
++    if (!conv_slot_rev) {
++        conv_slot_rev = ggml_arange(ctx0, 0.0f, (float) K, 1.0f);
++        conv_slot_rev = ggml_scale_bias(ctx0, conv_slot_rev, -1.0f, (float) (K - 1));
++        conv_slot_rev = ggml_cast(ctx0, conv_slot_rev, GGML_TYPE_I32);
++        cb(conv_slot_rev, "s_slot_rev", -1);
++    }
+ 
+-    ggml_tensor * slot_order = ggml_view_1d(ctx0, s_slot_rev, Kw, ggml_row_size(GGML_TYPE_I32, K - Kw));
++    ggml_tensor * slot_order = ggml_view_1d(ctx0, conv_slot_rev, Kw, ggml_row_size(GGML_TYPE_I32, K - Kw));
+ 
+     // window w starts at column n - (Kw - 1) + w (ascending time) and is rollback slot Kw - 1 - w,
+     // consecutive windows start one element apart, so they overlap
+diff --git a/src/llama-graph.h b/src/llama-graph.h
+index 4406399cc..bc35c96fe 100644
+--- a/src/llama-graph.h
++++ b/src/llama-graph.h
+@@ -1549,6 +1549,9 @@ struct llm_graph_context {
+                 int64_t   n_cols,
+                  size_t   offs) const;
+ 
++    // the rollback slots in reverse order, one tensor for all convolutions of a graph
++    mutable ggml_tensor * conv_slot_rev = nullptr;
++
+     ggml_tensor * build_rwkv_token_shift_load(
+         llm_graph_input_rs * inp,
+         const llama_ubatch & ubatch,
 diff --git a/src/llama-hparams.h b/src/llama-hparams.h
 index bc93fe591..654c90d92 100644
 --- a/src/llama-hparams.h
@@ -3520,8 +5012,23 @@ index 8ce8e0165..6c95dbcc0 100644
  
      LLAMA_LOG_INFO("%s: creating     SWA KV cache, size = %u cells\n", __func__, size_swa);
  
+diff --git a/src/llama-kv-cache.cpp b/src/llama-kv-cache.cpp
+index 80742ed2f..9e7d09804 100644
+--- a/src/llama-kv-cache.cpp
++++ b/src/llama-kv-cache.cpp
+@@ -2145,7 +2145,9 @@ bool llama_kv_cache::has_cell_ext() const {
+ void llama_kv_cache::set_input_relative_pos(ggml_tensor * dst, const llama_ubatch * ubatch, uint32_t extent) const {
+     GGML_ASSERT(dst->type == GGML_TYPE_I32);
+     const int64_t n_kv = dst->ne[0];
+-    std::vector<int32_t> data(n_kv * ubatch->n_tokens);
++    // Reuse a persistent scratch buffer to avoid macOS MALLOC_HUGE (>1 MiB) mach_vm_allocate/deallocate TLB shootdowns per prefill ubatch.
++    thread_local std::vector<int32_t> data;
++    data.resize((size_t) n_kv * ubatch->n_tokens);
+     for (uint32_t i = 0; i < ubatch->n_tokens; ++i) {
+         const auto & cells = v_cells.at(seq_to_stream.at(ubatch->seq_id[i][0]));
+         for (int64_t j = 0; j < n_kv; ++j) {
 diff --git a/src/llama-model-loader.cpp b/src/llama-model-loader.cpp
-index ca75d5830..1d1d129c3 100644
+index ca75d5830..b59a31feb 100644
 --- a/src/llama-model-loader.cpp
 +++ b/src/llama-model-loader.cpp
 @@ -1020,7 +1020,7 @@ static bool weight_buft_supported(const llama_hparams & hparams, ggml_tensor * w
@@ -3564,7 +5071,7 @@ index ca75d5830..1d1d129c3 100644
 +                if (is_table || (w->type == GGML_TYPE_I32 && w->ne[2] > 1)) {
 +                    ggml_tensor * data  = is_table ? ggml_new_tensor_3d(ctx, GGML_TYPE_I32, 16 + 128*4, 18, 2) : w;
 +                    ggml_tensor * table = is_table ? w : ggml_new_tensor_1d(ctx, GGML_TYPE_I32, 1347);
-+                    ggml_tensor * y     = ggml_new_tensor_2d(ctx, GGML_TYPE_I32, 594, 512);
++                    ggml_tensor * y     = ggml_new_tensor_2d(ctx, GGML_TYPE_F32, 16 + 2304, 512);
 +                    op_tensor = op_new("ggml_inkling2_nf", GGML_TYPE_F32, data->ne[2]*32, { data, table, y });
 +                } else if (w->type == GGML_TYPE_F32 && (w->ne[1] > 1 || w->ne[0] == 2304 || w->ne[0] == 3072)) {
 +                    const bool    is_q = w->ne[1] > 1;
@@ -3573,7 +5080,7 @@ index ca75d5830..1d1d129c3 100644
 +                    ggml_tensor * x    = ggml_new_tensor_2d(ctx, GGML_TYPE_F32, n, 512);
 +                    ggml_tensor * sign = is_q ? ggml_new_tensor_1d(ctx, GGML_TYPE_F32, n) : w;
 +                    ggml_tensor * q    = is_q ? w : ggml_new_tensor_2d(ctx, GGML_TYPE_F32, n_q, n_q);
-+                    op_tensor = op_new("ggml_inkling2_rot", GGML_TYPE_I32, n/128 + n/4, { x, sign, q });
++                    op_tensor = op_new("ggml_inkling2_rot", GGML_TYPE_F32, 16 + n, { x, sign, q });
 +                } else {
 +                    ggml_tensor * pos  = w->type == GGML_TYPE_I32 ? w : ggml_new_tensor_1d(ctx, GGML_TYPE_I32, 1);
 +                    ggml_tensor * part = w->type == GGML_TYPE_F32 ? w : ggml_new_tensor_1d(ctx, GGML_TYPE_F32, 1);
@@ -3596,11 +5103,42 @@ index ca75d5830..1d1d129c3 100644
          } else {
              op = info.op;
          }
+@@ -1420,9 +1469,9 @@ struct ggml_tensor * llama_model_loader::create_tensor(
+             }
+         }
+ 
+-        // avoid using a host buffer when using mmap
++        // Avoid wiring CPU-overridden tensors (e.g. token_embd.weight=CPU) into Vulkan_Host GART even if !use_mmap.
+         auto * buft_dev = ggml_backend_buft_get_device(buft);
+-        if (use_mmap && buft_dev && buft == ggml_backend_dev_host_buffer_type(buft_dev)) {
++        if (buft_dev && buft == ggml_backend_dev_host_buffer_type(buft_dev)) {
+             auto * cpu_dev = ggml_backend_dev_by_type(GGML_BACKEND_DEVICE_TYPE_CPU);
+             if (!cpu_dev) {
+                 throw std::runtime_error("no CPU backend found");
 diff --git a/src/llama-model.cpp b/src/llama-model.cpp
-index 4de6e71c1..c1638243b 100644
+index 4de6e71c1..da0cdcfa6 100644
 --- a/src/llama-model.cpp
 +++ b/src/llama-model.cpp
-@@ -3732,6 +3732,8 @@ llama_dflash_variant llama_model_dflash_variant(const llama_model * model) {
+@@ -3639,6 +3639,9 @@ ggml_cgraph * llama_model::build_graph(const llm_graph_params & params) const {
+     // add on pooling layer
+     llm->build_pooling(cls, cls_b, cls_out, cls_out_b, cls_norm);
+ 
++    // capture device-side hidden states before build_logits() so t_layer_inp does not pin fenceposts across the LM head
++    llm->build_layer_inp_dev();
++
+     // add the LM head (if the context outputs logits)
+     llm->build_logits();
+ 
+@@ -3651,8 +3654,6 @@ ggml_cgraph * llama_model::build_graph(const llm_graph_params & params) const {
+     // TODO: move reranking logic here and generalize
+     llm->build_dense_out(dense_2_out_layers, dense_2_out_layers_b, dense_3_out_layers);
+ 
+-    llm->build_layer_inp_dev();
+-
+     llm->build_h_nextn_dev();
+ 
+     llm->res->set_outputs(params);
+@@ -3732,6 +3733,8 @@ llama_dflash_variant llama_model_dflash_variant(const llama_model * model) {
          case llama_model_dflash::VARIANT_DFLASH2:  return LLAMA_DFLASH_VARIANT_DFLASH2;
          case llama_model_dflash::VARIANT_DSPARK:   return LLAMA_DFLASH_VARIANT_DSPARK;
          case llama_model_dflash::VARIANT_LILICORR: return LLAMA_DFLASH_VARIANT_LILICORR;
@@ -3774,7 +5312,7 @@ index 6d6732f8d..95e61d0f0 100644
                  cur = build_layer(il, ip, cur, blocks);
                  continue;
 diff --git a/src/models/inkling2.cpp b/src/models/inkling2.cpp
-index 87cb21a3d..4f4c8c9a2 100644
+index 87cb21a3d..d7fc87cfd 100644
 --- a/src/models/inkling2.cpp
 +++ b/src/models/inkling2.cpp
 @@ -96,11 +96,72 @@ void llama_model_inkling2::load_arch_tensors(llama_model_loader &) {
@@ -3918,7 +5456,7 @@ index 87cb21a3d..4f4c8c9a2 100644
          layer.ffn_gate_up_exps = create_tensor(tn(LLM_TENSOR_FFN_GATE_UP_EXPS, "weight", i), {n_embd, 2*n_ff_exp, n_expert}, 0);
          layer.ffn_down_exps    = create_tensor(tn(LLM_TENSOR_FFN_DOWN_EXPS,    "weight", i), {n_ff_exp, n_embd, n_expert}, 0);
      }
-@@ -161,51 +254,97 @@ std::unique_ptr<llm_graph_context> llama_model_inkling2::build_arch_graph(const
+@@ -161,51 +254,104 @@ std::unique_ptr<llm_graph_context> llama_model_inkling2::build_arch_graph(const
      return std::make_unique<graph>(params);
  }
  
@@ -3991,46 +5529,53 @@ index 87cb21a3d..4f4c8c9a2 100644
 +    const auto   it = m.nf_mats.find(w);
 +    if (it == m.nf_mats.end()) {
 +        return build_lora_mm(w, x);
-     }
++    }
 +    const nf_mat & mat = it->second;
 +    const int64_t  n   = x->ne[0];
 +
 +    ggml_tensor *& y = rotated[{x, mat.rot_sign}];
 +    if (!y) {
-+        y = inkling2_op(ctx0, "ggml_inkling2_rot", { x, mat.rot_sign, mat.rot_q }, n/128 + n/4, x->ne[1], 1, 0.0f, GGML_TYPE_I32);
++        y = inkling2_op(ctx0, "ggml_inkling2_rot", { x, mat.rot_sign, mat.rot_q }, 16 + n, x->ne[1], 1);
 +    }
-+    ggml_tensor * res = inkling2_op(ctx0, "ggml_inkling2_nf", { w, m.nf_table, y }, w->ne[2]*32, x->ne[1], 1);
-+    if (mat.corr_a) {
++    // the low-rank correction corr_a*(corr_b*x), added by the same op
++    const bool merged = mat.corr_a && mat.corr_a->ne[0] == 32 && mat.corr_a->type == GGML_TYPE_F16;
++    std::vector<ggml_tensor *> args = { w, m.nf_table, y };
++    if (merged) {
++        args.push_back(mat.corr_a);
++        args.push_back(ggml_mul_mat(ctx0, mat.corr_b, x));
+     }
++    ggml_tensor * res = inkling2_op(ctx0, "ggml_inkling2_nf", args, w->ne[2]*32, x->ne[1], 1);
++    if (mat.corr_a && !merged) {
 +        res = ggml_add(ctx0, ggml_mul_mat(ctx0, mat.corr_a, ggml_mul_mat(ctx0, mat.corr_b, x)), res);
 +    }
 +    return res;
 +}
-+
+ 
+-    // one token needs no copy of the queries
+-    ggml_tensor * queries = n_tokens == 1 ? query :
+-        ggml_repeat(ctx0, query, ggml_new_tensor_3d(ctx0, GGML_TYPE_F32, n_embd, query->ne[1], n_tokens));
 +ggml_tensor * llama_model_inkling2::graph::build_nf_output(ggml_tensor * cur) {
 +    const auto & m   = static_cast<const llama_model_inkling2 &>(model);
 +    const auto & out = m.nf_output;
 +    const auto & mat = m.nf_mats.at(model.output);
 +    const int64_t n  = cur->ne[1];
-+
+ 
+-    ggml_tensor * scores = ggml_mul_mat(ctx0, states, queries);
+-    scores = ggml_soft_max_ext(ctx0, scores, nullptr, 1.0f/sqrtf(n_embd), 0.0f);
 +    ggml_tensor * q4 = mm(model.output, cur);
 +    ggml_tensor * q3 = inkling2_op(ctx0, "ggml_inkling2_nf", { out.q3, m.nf_table, rotated.at({cur, mat.rot_sign}) }, out.q3->ne[2]*32, n, 1);
-+
+ 
+-    return ggml_mul_mat(ctx0, scores, ggml_cont(ctx0, ggml_transpose(ctx0, states))); // [n_queries, n_embd, n_tokens]
 +    // the trellis-coded rows are like a single expert that all tokens use
 +    ggml_tensor * ids  = ggml_cast(ctx0, ggml_fill(ctx0, ggml_new_tensor_2d(ctx0, GGML_TYPE_F32, 1, n), 0.0f), GGML_TYPE_I32);
 +    ggml_tensor * tail = ggml_mul_mat_id_tb(ctx0, out.tail, out.tail_index, out.tail_scale, out.tail_codebook, mat.rot_sign, mat.rot_q,
 +            ggml_reshape_3d(ctx0, cur, n_embd, 1, n), ids);
- 
--    // one token needs no copy of the queries
--    ggml_tensor * queries = n_tokens == 1 ? query :
--        ggml_repeat(ctx0, query, ggml_new_tensor_3d(ctx0, GGML_TYPE_F32, n_embd, query->ne[1], n_tokens));
++
 +    ggml_tensor * rest = ggml_mul_mat(ctx0, out.rest, cur);
- 
--    ggml_tensor * scores = ggml_mul_mat(ctx0, states, queries);
--    scores = ggml_soft_max_ext(ctx0, scores, nullptr, 1.0f/sqrtf(n_embd), 0.0f);
++
 +    return inkling2_op(ctx0, "ggml_inkling2_unsort", { out.pos, q4, q3, ggml_reshape_2d(ctx0, tail, tail->ne[0], n), rest }, out.pos->ne[0], n, 1);
 +}
- 
--    return ggml_mul_mat(ctx0, scores, ggml_cont(ctx0, ggml_transpose(ctx0, states))); // [n_queries, n_embd, n_tokens]
++
 +void llama_model_inkling2::graph::store_conv_states(ggml_tensor * state, llm_graph_input_rs * inp) {
 +    const int64_t n_past = hparams.n_shortconv_l_cache - 1;
 +    for (const auto & [x, offset] : conv_inputs) {
@@ -4044,7 +5589,7 @@ index 87cb21a3d..4f4c8c9a2 100644
  // the last n_conv - 1 inputs of each sequence live in the recurrent state at channel offset `offset`
  ggml_tensor * llama_model_inkling2::graph::convolve(
          ggml_tensor * cur,
-@@ -214,7 +353,9 @@ ggml_tensor * llama_model_inkling2::graph::convolve(
+@@ -214,7 +360,9 @@ ggml_tensor * llama_model_inkling2::graph::convolve(
          ggml_tensor * state,
          ggml_tensor * history,
          llm_graph_input_rs * inp,
@@ -4055,7 +5600,7 @@ index 87cb21a3d..4f4c8c9a2 100644
      const int64_t n_conv       = hparams.n_shortconv_l_cache;
      const int64_t n_channels   = cur->ne[0];
      const int64_t n_seq_tokens = ubatch.n_seq_tokens;
-@@ -230,6 +371,20 @@ ggml_tensor * llama_model_inkling2::graph::convolve(
+@@ -230,6 +378,20 @@ ggml_tensor * llama_model_inkling2::graph::convolve(
      ggml_tensor * x = ggml_transpose(ctx0, ggml_reshape_3d(ctx0, cur, n_channels, n_seq_tokens, n_seqs));
      x = ggml_concat(ctx0, past, x, 0);
  
@@ -4076,7 +5621,7 @@ index 87cb21a3d..4f4c8c9a2 100644
      build_conv_state_store(inp, state, x, n_conv - 1, offset*(n_conv - 1)*ggml_element_size(state));
  
      ggml_tensor * out = ggml_ssm_conv(ctx0, x, weight);
-@@ -254,22 +409,32 @@ ggml_tensor * llama_model_inkling2::graph::convolve(
+@@ -254,22 +416,32 @@ ggml_tensor * llama_model_inkling2::graph::convolve(
      }
  
      out = ggml_scale(ctx0, ggml_add(ctx0, cur, out), 1.0f/sqrtf((dynamic ? 2 : 1)*n_conv + 1));
@@ -4114,7 +5659,7 @@ index 87cb21a3d..4f4c8c9a2 100644
  }
  
  ggml_tensor * llama_model_inkling2::graph::build_inputs() {
-@@ -309,7 +474,7 @@ ggml_tensor * llama_model_inkling2::graph::build_layer(int il, int ip, ggml_tens
+@@ -309,7 +481,7 @@ ggml_tensor * llama_model_inkling2::graph::build_layer(int il, int ip, ggml_tens
  
      // the message of controller ctrl, [n_embd, n_tokens]
      auto message = [&](int ctrl) {
@@ -4123,7 +5668,7 @@ index 87cb21a3d..4f4c8c9a2 100644
      };
  
      ggml_tensor * state   = recr->mctx->get_r_l(il);
-@@ -318,26 +483,27 @@ ggml_tensor * llama_model_inkling2::graph::build_layer(int il, int ip, ggml_tens
+@@ -318,26 +490,27 @@ ggml_tensor * llama_model_inkling2::graph::build_layer(int il, int ip, ggml_tens
  
      ggml_tensor * inpSA = cur;
  
@@ -4160,7 +5705,7 @@ index 87cb21a3d..4f4c8c9a2 100644
      } else if (is_swa) {
          inputs[0] = build_norm(inputs[0], layer.attn_norm, nullptr, LLM_NORM_RMS, il);
          inputs[1] = inputs[2] = inputs[0];
-@@ -349,34 +515,53 @@ ggml_tensor * llama_model_inkling2::graph::build_layer(int il, int ip, ggml_tens
+@@ -349,34 +522,53 @@ ggml_tensor * llama_model_inkling2::graph::build_layer(int il, int ip, ggml_tens
  
      // self-attention
      {
@@ -4232,7 +5777,7 @@ index 87cb21a3d..4f4c8c9a2 100644
  
          // one zero tensor per head count for the whole graph
          ggml_tensor *& zero = zero_sinks[n_head];
-@@ -389,28 +574,24 @@ ggml_tensor * llama_model_inkling2::graph::build_layer(int il, int ip, ggml_tens
+@@ -389,28 +581,24 @@ ggml_tensor * llama_model_inkling2::graph::build_layer(int il, int ip, ggml_tens
                  nullptr, nullptr,
                  Qcur, Kcur, Vcur, bias, sinks, 1.0f/sqrtf(n_embd_head), il);
  
@@ -4266,7 +5811,7 @@ index 87cb21a3d..4f4c8c9a2 100644
  
      cur = build_moe_ffn(cur,
              layer.ffn_gate_inp,
-@@ -427,11 +608,7 @@ ggml_tensor * llama_model_inkling2::graph::build_layer(int il, int ip, ggml_tens
+@@ -427,11 +615,7 @@ ggml_tensor * llama_model_inkling2::graph::build_layer(int il, int ip, ggml_tens
              nullptr,
              layer.ffn_gate_up_exps);
  
@@ -4279,7 +5824,7 @@ index 87cb21a3d..4f4c8c9a2 100644
      cb(cur, "l_out", il);
  
      return cur;
-@@ -452,7 +629,7 @@ void llama_model_inkling2::graph::build_output(ggml_tensor * cur, const std::vec
+@@ -452,7 +636,7 @@ void llama_model_inkling2::graph::build_output(ggml_tensor * cur, const std::vec
      res->t_embd = cur;
  
      // lm_head
@@ -4394,10 +5939,10 @@ index ebb1f2113..e876828ae 100644
      std::unique_ptr<llm_graph_context> build_arch_graph(const llm_graph_params & params) const override;
 diff --git a/src/models/neutrino2-draft.cpp b/src/models/neutrino2-draft.cpp
 new file mode 100644
-index 000000000..aeb214ef6
+index 000000000..a3d458d9a
 --- /dev/null
 +++ b/src/models/neutrino2-draft.cpp
-@@ -0,0 +1,249 @@
+@@ -0,0 +1,258 @@
 +#include "models.h"
 +
 +#include "llama-kv-cache.h"
@@ -4537,7 +6082,11 @@ index 000000000..aeb214ef6
 +
 +        // the first candidate with a cumulative probability above the random number
 +        ggml_tensor * probs  = ggml_soft_max(ctx0, ggml_mul(ctx0, vals, inv_temp));
-+        ggml_tensor * n_over = ggml_sum_rows(ctx0, ggml_step(ctx0, ggml_sub(ctx0, ggml_cumsum(ctx0, probs), param(0))));
++        // the running sum as a product with a triangle of ones: Vulkan runs GGML_OP_CUMSUM on the CPU without subgroup
++        // arithmetic (MoltenVK on AMD), which splits this graph at every step
++        ggml_tensor * tri    = ggml_tri(ctx0, ggml_fill(ctx0, ggml_new_tensor_2d(ctx0, GGML_TYPE_F32, n_cand, n_cand), 1.0f), GGML_TRI_TYPE_LOWER_DIAG);
++        ggml_tensor * cumsum = ggml_mul_mat(ctx0, tri, probs);
++        ggml_tensor * n_over = ggml_sum_rows(ctx0, ggml_step(ctx0, ggml_sub(ctx0, cumsum, param(0))));
 +        ggml_tensor * idx    = ggml_scale_bias(ctx0, ggml_clamp(ctx0, n_over, 1.0f, (float) n_cand), -1.0f, (float) n_cand);
 +        idx = ggml_cast(ctx0, ggml_mul(ctx0, idx, ggml_step(ctx0, inv_temp)), GGML_TYPE_I32);
 +
@@ -4637,18 +6186,23 @@ index 000000000..aeb214ef6
 +        ggml_build_forward_expand(gf, res->t_h_nextn);
 +    }
 +
-+    // from the tokens that the head knows to the whole vocabulary
-+    const int64_t n_vocab = model.vocab.n_tokens();
-+    ggml_tensor * logits = ggml_fill(ctx0, ggml_new_tensor_3d(ctx0, GGML_TYPE_F32, 1, n_vocab, n_tokens), -INFINITY);
-+    logits = ggml_set_rows(ctx0, logits, ggml_reshape_3d(ctx0, reorder(all), 1, n_vocab_draft, n_tokens), model.d2t);
-+    logits = ggml_reshape_2d(ctx0, logits, n_vocab, n_tokens);
-+    cb(logits, "result_output", -1);
++    // In draft mode (draws/t_h_nextn present), skip the 200,058-vocab -INF FILL + SET_ROWS scatter
++    // (saves ~88 MiB draft compute VRAM at ub_d=64 and eliminates odd-row TOP_K CPU sync splits).
++    const bool emit_full_logits = !is_draft || !draws;
++    if (emit_full_logits) {
++        // from the tokens that the head knows to the whole vocabulary
++        const int64_t n_vocab = model.vocab.n_tokens();
++        ggml_tensor * logits = ggml_fill(ctx0, ggml_new_tensor_3d(ctx0, GGML_TYPE_F32, 1, n_vocab, n_tokens), -INFINITY);
++        logits = ggml_set_rows(ctx0, logits, ggml_reshape_3d(ctx0, reorder(all), 1, n_vocab_draft, n_tokens), model.d2t);
++        logits = ggml_reshape_2d(ctx0, logits, n_vocab, n_tokens);
++        cb(logits, "result_output", -1);
 +
-+    res->t_logits = logits;
-+    ggml_build_forward_expand(gf, logits);
++        res->t_logits = logits;
++        ggml_build_forward_expand(gf, logits);
++    }
 +}
 diff --git a/tests/test-backend-ops.cpp b/tests/test-backend-ops.cpp
-index 520f31470..78c933a02 100644
+index 520f31470..22f05a06f 100644
 --- a/tests/test-backend-ops.cpp
 +++ b/tests/test-backend-ops.cpp
 @@ -20,6 +20,7 @@
@@ -4942,7 +6496,7 @@ index 520f31470..78c933a02 100644
 +        /*mean*/     7.5e-3,  9.0e-3,
 +        /*min_cos*/  0.99992, 0.99990,
 +        /*row_nmse*/ 1.0e-4,  1.5e-4,
-+        /*invalid*/  1.0e-5,
++        /*invalid*/  0.0, // V10 uses F32 rotated activations (GPU-vs-CPU nmse ~1e-12, cos=1.000000)
 +    };
 +    return L;
 +}
@@ -5675,7 +7229,7 @@ index 520f31470..78c933a02 100644
 +        ggml_set_name(table, "table");
 +        ggml_set_name(sign, "sign");
 +
-+        ggml_tensor * y = op(ctx, "ggml_inkling2_rot", GGML_TYPE_I32, k/128 + k/4, n, { x, sign, q });
++        ggml_tensor * y = op(ctx, "ggml_inkling2_rot", GGML_TYPE_F32, 16 + k, n, { x, sign, q });
 +        return op(ctx, "ggml_inkling2_nf", GGML_TYPE_F32, m, n, { data, table, y });
 +    }
 +
@@ -5769,7 +7323,7 @@ index 520f31470..78c933a02 100644
 +        ggml_set_name(corr_a, "corr_a");
 +        ggml_set_name(corr_b, "corr_b");
 +
-+        ggml_tensor * y = test_inkling2_nf::op(ctx, "ggml_inkling2_rot", GGML_TYPE_I32, k/128 + k/4, n, { x, sign, q });
++        ggml_tensor * y = test_inkling2_nf::op(ctx, "ggml_inkling2_rot", GGML_TYPE_F32, 16 + k, n, { x, sign, q });
 +        nf_out_node     = test_inkling2_nf::op(ctx, "ggml_inkling2_nf",  GGML_TYPE_F32, m, n, { data, table, y });
 +        ggml_set_name(nf_out_node, "nf_out");
 +
@@ -6119,3 +7673,446 @@ index 981599de0..19b478559 100644
          cparams.op_offload      = !no_op_offload;
          cparams.swa_full        = false;
  
+diff --git a/tools/server/CMakeLists.txt b/tools/server/CMakeLists.txt
+index 9f9393f98..6e27578a4 100644
+--- a/tools/server/CMakeLists.txt
++++ b/tools/server/CMakeLists.txt
+@@ -35,6 +35,10 @@ if (BUILD_SHARED_LIBS)
+     set_target_properties(${TARGET} PROPERTIES POSITION_INDEPENDENT_CODE ON)
+ endif()
+ 
++if (UNIX AND NOT APPLE)
++    target_link_libraries(${TARGET} PUBLIC rt)
++endif()
++
+ target_include_directories(${TARGET} PRIVATE ../mtmd)
+ target_include_directories(${TARGET} PRIVATE ${PROJECT_SOURCE_DIR})
+ target_link_libraries(${TARGET} PUBLIC llama-common mtmd ${CMAKE_THREAD_LIBS_INIT})
+diff --git a/tools/server/server-context.cpp b/tools/server/server-context.cpp
+index d6be6561b..0079e0083 100644
+--- a/tools/server/server-context.cpp
++++ b/tools/server/server-context.cpp
+@@ -21,6 +21,7 @@
+ #include "log.h"
+ #include "sampling.h"
+ #include "speculative.h"
++#include "kettle_coop_client.hpp"
+ #include "mtmd.h"
+ #include "mtmd-helper.h"
+ #include "base64.hpp"
+@@ -314,6 +315,14 @@ struct server_slot {
+     bool spec_is_replay = false;
+     std::mt19937 spec_synth_rng;
+ 
++    // UsualKettle Mode A SHM coop per-slot POD state (ABI v2, zero heap allocs on hot path)
++    uint64_t coop_last_epoch       = 0;
++    uint32_t coop_pending_toks[16] = {};
++    uint8_t  coop_n_pending        = 0;
++    bool     coop_seq_started      = false;
++    bool     coop_has_assist       = false;
++    kettle::coop::CpuAssistPayload coop_assist{};
++
+     // TODO: move members that belong to the task (such as `generated`, `has_new_line`) to task_results_state
+     //       see https://github.com/ggml-org/llama.cpp/pull/18283#issuecomment-3710175837
+     std::unique_ptr<const server_task> task;
+@@ -459,6 +468,10 @@ struct server_slot {
+         generated_tokens.clear();
+         generated_token_probs.clear();
+         json_schema = json();
++        coop_last_epoch  = 0;
++        coop_n_pending   = 0;
++        coop_seq_started = false;
++        coop_has_assist  = false;
+ 
+         task_prev = std::move(task);
+         task.reset();
+@@ -1156,6 +1169,9 @@ private:
+     int64_t  t_prompt_start  = 0; // start of the oldest queued prompt decode
+     uint64_t n_prompt_queued = 0;
+ 
++    // UsualKettle Mode A SHM coop producer (ABI v2, inactive / zero overhead unless --kettle-coop-shm is set)
++    kettle::coop::KettleCoopProducer coop;
++
+     json json_ui_settings = json::object();
+ 
+     server_slot_sched slot_sched;
+@@ -1169,6 +1185,18 @@ private:
+     int64_t t_last_load_progress_ms = 0;
+ 
+     void destroy() {
++        if (coop.active()) {
++            const auto st = coop.stats();
++            SRV_INF("kettle-coop shutdown: hook_b=%" PRIu64 " hook_a_probes=%" PRIu64 " hits=%" PRIu64
++                    " stale=%" PRIu64 " odd_seqlock=%" PRIu64 " epoch_miss=%" PRIu64 " torn=%" PRIu64
++                    " masks=%" PRIu64 " bypass=%" PRIu64 " pruned=%" PRIu64 "\n",
++                    st.hook_b_publishes, st.hook_a_probes, st.hook_a_hits,
++                    st.hook_a_misses_stale, st.hook_a_misses_odd, st.hook_a_misses_epoch,
++                    st.hook_a_misses_torn, st.hook_a_masks_applied, st.hook_a_bypass_hits,
++                    st.hook_a_tree_pruned);
++            coop.close();
++        }
++
+         spec.reset();
+         spec_init.reset();
+ 
+@@ -1696,6 +1724,21 @@ private:
+ 
+         metrics.init();
+ 
++        if (!params_base.kettle_coop_shm.empty()) {
++            const llama_vocab * vocab_tgt = llama_model_get_vocab(model_tgt);
++            const uint32_t n_vocab_tgt = vocab_tgt ? static_cast<uint32_t>(llama_vocab_n_tokens(vocab_tgt)) : 0u;
++            const uint32_t max_safe_dft = spec ? std::clamp<uint32_t>(static_cast<uint32_t>(common_speculative_n_max(spec.get())), 1u, 8u) : 3u;
++            if (coop.open(params_base.kettle_coop_shm, n_vocab_tgt,
++                          params_base.kettle_coop_hb_ms, params_base.kettle_coop_enforce, max_safe_dft)) {
++                SRV_INF("kettle-coop SHM producer enabled: shm='%s' vocab=%u hb_ms=%u enforce=%s max_safe_draft=%u (1221248 B, ABI v2)\n",
++                        coop.shm_name().c_str(), n_vocab_tgt, params_base.kettle_coop_hb_ms,
++                        params_base.kettle_coop_enforce ? "true" : "false", max_safe_dft);
++            } else {
++                SRV_WRN("failed to open kettle-coop SHM '%s' (continuing standalone with zero overhead)\n",
++                        params_base.kettle_coop_shm.c_str());
++            }
++        }
++
+         if (params_base.cache_idle_slots) {
+             if (params_base.cache_ram_mib == 0) {
+                 SRV_WRN("%s", "--cache-idle-slots requires --cache-ram, disabling\n");
+@@ -3889,18 +3932,55 @@ private:
+                         slot.spec_prompt = slot.prompt.tokens.get_text_tokens();
+ 
+                         const bool spec_reject = slot.use_spec_rejection();
++                        bool coop_bypassed = false;
++                        if (KETTLE_COOP_UNLIKELY(coop.active())) {
++                            if (!slot.coop_has_assist && slot.coop_last_epoch != 0) {
++                                kettle::coop::CpuAssistPayload latest{};
++                                if (coop.probe_assist(slot.coop_last_epoch, static_cast<uint32_t>(slot.id), latest) == kettle::coop::ProbeStatus::Ok) {
++                                    slot.coop_assist     = latest;
++                                    slot.coop_has_assist = true;
++                                }
++                            }
++                            if (slot.coop_has_assist && slot.coop_assist.n_branches > 0u) {
++                                const llama_vocab * vocab_tgt = llama_model_get_vocab(model_tgt);
++                                const uint32_t n_vocab_tgt = vocab_tgt ? static_cast<uint32_t>(llama_vocab_n_tokens(vocab_tgt)) : 0u;
++                                for (uint8_t bi = 0; bi < slot.coop_assist.n_branches; ++bi) {
++                                    const auto & br = slot.coop_assist.branches[bi];
++                                    if (br.bypass_dflash != 0u && br.draft_len > 0u &&
++                                        br.trigger_bonus_tok == static_cast<uint32_t>(slot.sampled)) {
++                                        const size_t take = std::min<size_t>(std::min<size_t>(br.draft_len, 8u), static_cast<size_t>(n_draft_max));
++                                        slot.spec_draft.clear();
++                                        for (size_t k = 0; k < take; ++k) {
++                                            if (br.draft_toks[k] < n_vocab_tgt) {
++                                                slot.spec_draft.push_back(static_cast<llama_token>(br.draft_toks[k]));
++                                            } else {
++                                                break;
++                                            }
++                                        }
++                                        if (!slot.spec_draft.empty()) {
++                                            coop.record_bypass_hit();
++                                            coop_bypassed = true;
++                                            slot.coop_has_assist = false;
++                                        }
++                                        break;
++                                    }
++                                }
++                            }
++                        }
+ 
+-                        common_speculative_get_draft_params(spec.get(), slot.id) = {
+-                            /* .drafting = */ true,
+-                            /* .n_max    = */ n_draft_max,
+-                            /* .pos0     = */ slot.prompt.tokens.pos_next(),
+-                            /* .id_last  = */ slot.sampled,
+-                            /* .prompt   = */ &slot.spec_prompt,
+-                            /* .result   = */ &slot.spec_draft,
+-                            /* .result_q = */ spec_reject ? &slot.spec_draft_q : nullptr,
+-                            /* .temp     = */ slot.task->params.sampling.temp,
+-                            /* .seed     = */ slot.task->params.sampling.seed,
+-                        };
++                        if (!coop_bypassed) {
++                            common_speculative_get_draft_params(spec.get(), slot.id) = {
++                                /* .drafting = */ true,
++                                /* .n_max    = */ n_draft_max,
++                                /* .pos0     = */ slot.prompt.tokens.pos_next(),
++                                /* .id_last  = */ slot.sampled,
++                                /* .prompt   = */ &slot.spec_prompt,
++                                /* .result   = */ &slot.spec_draft,
++                                /* .result_q = */ spec_reject ? &slot.spec_draft_q : nullptr,
++                                /* .temp     = */ slot.task->params.sampling.temp,
++                                /* .seed     = */ slot.task->params.sampling.seed,
++                            };
++                        }
+ 
+                         drafting.push_back(&slot);
+                     }
+@@ -3910,9 +3990,18 @@ private:
+ 
+         // generate the actual drafts (if any)
+         if (!drafting.empty()) {
+-            queue_tasks.yield_to_queue([&]() {
+-                common_speculative_draft(spec.get());
+-            });
++            bool any_spec_drafting = false;
++            for (const auto * s : drafting) {
++                if (common_speculative_get_draft_params(spec.get(), s->id).drafting) {
++                    any_spec_drafting = true;
++                    break;
++                }
++            }
++            if (any_spec_drafting) {
++                queue_tasks.yield_to_queue([&]() {
++                    common_speculative_draft(spec.get());
++                });
++            }
+         }
+ 
+         // make checkpoints if needed
+@@ -3920,6 +4009,28 @@ private:
+             auto & draft = slot.spec_draft;
+             auto & ckpt  = slot.spec_ckpt;
+ 
++            if (KETTLE_COOP_UNLIKELY(coop.active())) {
++                if (!slot.coop_has_assist && slot.coop_last_epoch != 0) {
++                    kettle::coop::CpuAssistPayload latest{};
++                    if (coop.probe_assist(slot.coop_last_epoch, static_cast<uint32_t>(slot.id), latest) == kettle::coop::ProbeStatus::Ok) {
++                        slot.coop_assist     = latest;
++                        slot.coop_has_assist = true;
++                    }
++                }
++                if (coop.enforce_mask() && slot.coop_has_assist && !draft.empty() && slot.coop_assist.dflash_valid_node_mask != 0xFFu) {
++                    const uint32_t vmask = slot.coop_assist.dflash_valid_node_mask;
++                    const size_t check_n = std::min<size_t>(draft.size(), 8u);
++                    for (size_t k = 0; k < check_n; ++k) {
++                        if (((vmask >> k) & 1u) == 0u) {
++                            coop.record_tree_pruned(draft.size() - k);
++                            draft.resize(k);
++                            break;
++                        }
++                    }
++                }
++                slot.coop_has_assist = false;
++            }
++
+             slot.stats.n_draft_tokens += draft.size();
+ 
+             // TODO: avoid restoring the draft context and re-evaluating the drafted tokens when not needed [TAG_SPEC_AVOID_DRAFT_REEVAL]
+@@ -4366,7 +4477,7 @@ private:
+                         alora_disabled_id = enabled_loras[0];
+                     }
+ 
+-                    bool do_checkpoint = params_base.n_ctx_checkpoints > 0;
++                    bool do_checkpoint = params_base.n_ctx_checkpoints > 0 && slot.task->params.cache_prompt;
+ 
+                     // make checkpoints only for completion tasks
+                     do_checkpoint = do_checkpoint && slot.task->type == SERVER_TASK_TYPE_COMPLETION;
+@@ -4665,9 +4776,15 @@ private:
+             has_output |= batch.tokens[i].output;
+         }
+ 
++        // Hook B: wake kettle-coopd via wait-free seqlock BEFORE launching GPU verify pass
++        if (KETTLE_COOP_UNLIKELY(coop.active())) {
++            coop_hook_b_publish(off, batch.view.size());
++        }
++
+         // yield to the queue, so we can still handle metrics tasks while decoding
+         // note: the sync is done here too, so that the wait is also covered by the yield
+         int ret = 0;
++        const int64_t t_coop_start = KETTLE_COOP_UNLIKELY(coop.active()) ? ggml_time_us() : 0;
+         queue_tasks.yield_to_queue([&]() {
+             ret = llama_process(ctx_tgt, LLAMA_PROCESS_TYPE_DECODE, batch.view.get());
+             if (ret == 0 && has_output) {
+@@ -4725,6 +4842,9 @@ private:
+             return false; // retry with the updated n_batch
+         } else {
+             // success, apply batch metrics
++            if (KETTLE_COOP_UNLIKELY(coop.active()) && t_coop_start > 0) {
++                coop.update_expected_cuda_us(ggml_time_us() - t_coop_start);
++            }
+             metrics_post_decode(off, batch.view.size(), has_output);
+         }
+ 
+@@ -4849,6 +4969,25 @@ private:
+             // shifted according to the current sub-batch
+             const int tok_idx = slot.i_batch - off;
+ 
++            // Hook A (non-speculative): wait-free O(1) probe + fail-safe logit mask (guarded for backend sampling)
++            if (KETTLE_COOP_UNLIKELY(coop.active()) && slot.coop_last_epoch != 0) {
++                kettle::coop::CpuAssistPayload assist{};
++                if (coop.probe_assist(slot.coop_last_epoch, static_cast<uint32_t>(slot.id), assist) == kettle::coop::ProbeStatus::Ok) {
++                    slot.coop_assist     = assist;
++                    slot.coop_has_assist = true;
++                    if (coop.enforce_mask()) {
++                        float * logits = llama_get_logits_ith(slot.ctx_tgt, tok_idx);
++                        if (logits != nullptr) {
++                            const llama_vocab * vocab_tgt = llama_model_get_vocab(model_tgt);
++                            const int32_t n_vocab = vocab_tgt ? llama_vocab_n_tokens(vocab_tgt) : 0;
++                            coop.apply_logit_mask(logits, n_vocab, assist);
++                        }
++                    }
++                } else {
++                    slot.coop_has_assist = false;
++                }
++            }
++
+             llama_token id;
+             {
+                 scoped_timer timer(t_sampl, n_sampl);
+@@ -4859,6 +4998,11 @@ private:
+ 
+             common_sampler_accept(slot.smpl.get(), id, true);
+ 
++            if (KETTLE_COOP_UNLIKELY(coop.active())) {
++                slot.coop_pending_toks[0] = static_cast<uint32_t>(id);
++                slot.coop_n_pending       = 1;
++            }
++
+             // here we have synchronized the llama_context (due to the sampling above), so we can do time measurement
+             const int64_t t_now = ggml_time_us();
+ 
+@@ -4908,6 +5052,26 @@ private:
+             // batch indices of the draft tokens, used to get the token probabilities below
+             auto spec_i_batch = std::move(slot.spec_i_batch);
+ 
++            // Hook A (speculative): wait-free O(1) probe + fail-safe bonus-position logit mask
++            if (KETTLE_COOP_UNLIKELY(coop.active()) && slot.coop_last_epoch != 0) {
++                kettle::coop::CpuAssistPayload assist{};
++                if (coop.probe_assist(slot.coop_last_epoch, static_cast<uint32_t>(slot.id), assist) == kettle::coop::ProbeStatus::Ok) {
++                    slot.coop_assist     = assist;
++                    slot.coop_has_assist = true;
++                    if (coop.enforce_mask() && !spec_i_batch.empty()) {
++                        const int32_t bonus_idx = spec_i_batch.back() - off;
++                        float * logits = llama_get_logits_ith(slot.ctx_tgt, bonus_idx);
++                        if (logits != nullptr) {
++                            const llama_vocab * vocab_tgt = llama_model_get_vocab(model_tgt);
++                            const int32_t n_vocab = vocab_tgt ? llama_vocab_n_tokens(vocab_tgt) : 0;
++                            coop.apply_logit_mask(logits, n_vocab, assist);
++                        }
++                    }
++                } else {
++                    slot.coop_has_assist = false;
++                }
++            }
++
+             // verify and try to accept the draft
+             {
+                 common_sampler_ptr smpl_save(common_sampler_clone(slot.smpl.get()));
+@@ -5008,6 +5172,31 @@ private:
+             slot.prompt.tokens.insert({ids.begin(), ids.end() - 1});
+ 
+             slot.sampled = ids.back(); // last accepted token
++
++            if (KETTLE_COOP_UNLIKELY(coop.active())) {
++                const size_t nc = std::min<size_t>(ids.size(), 16u);
++                for (size_t i = 0; i < nc; ++i) {
++                    slot.coop_pending_toks[i] = static_cast<uint32_t>(ids[i]);
++                }
++                slot.coop_n_pending = static_cast<uint8_t>(nc);
++                if (n_accepted < n_draft) {
++                    kettle::coop::GpuStepPayload bonus{};
++                    bonus.emit_tsc    = kettle::coop::read_tsc();
++                    bonus.seq_id      = static_cast<uint32_t>(slot.id);
++                    bonus.kv_pos      = static_cast<uint32_t>(std::max<int32_t>(0, slot.prompt.n_tokens()));
++                    bonus.event_kind  = kettle::coop::GpuEventKind::PostSyncBonus;
++                    bonus.n_committed = static_cast<uint8_t>(nc);
++                    for (size_t i = 0; i < nc; ++i) {
++                        bonus.committed_toks[i] = static_cast<uint32_t>(ids[i]);
++                    }
++                    const bool is_json_req =
++                        slot.task && (!slot.task->params.sampling.json_schema.empty() || !slot.json_schema.is_null());
++                    bonus.step_flags = (is_json_req ? kettle::coop::kStepFlagJsonMode : 0u) |
++                                       (!coop.enforce_mask() ? kettle::coop::kStepFlagShadowOnly : 0u);
++                    slot.coop_last_epoch = coop.publish_step(bonus);
++                    slot.coop_n_pending  = 0;
++                }
++            }
+             SLT_DBG(slot, "add accepted tokens: sampled=%d, ids.size=%zu, n_draft=%zu\n", slot.sampled, ids.size(), n_draft);
+ 
+             slot.mem.seq_rm(slot.id, slot.prompt.tokens.pos_next(), -1);
+@@ -5041,6 +5230,88 @@ private:
+         });
+     }
+ 
++    // UsualKettle Mode A Hook B: strictly O(1), zero-alloc wait-free seqlock publish right before llama_process().
++    void coop_hook_b_publish(int32_t off, int32_t n_view) noexcept {
++        const int32_t end_idx = off + n_view;
++        for (auto & slot : slots) {
++            if (!slot.is_processing()) {
++                continue;
++            }
++            const bool is_json_req =
++                slot.task && (!slot.task->params.sampling.json_schema.empty() || !slot.json_schema.is_null());
++            const uint16_t base_flags =
++                (is_json_req ? kettle::coop::kStepFlagJsonMode : 0u) |
++                (!coop.enforce_mask() ? kettle::coop::kStepFlagShadowOnly : 0u);
++
++            if (slot.state == SLOT_STATE_GENERATING && !slot.spec_draft.empty() && !slot.spec_i_batch.empty() &&
++                slot.spec_i_batch[0] >= off && slot.spec_i_batch[0] < end_idx) {
++                kettle::coop::GpuStepPayload p{};
++                p.emit_tsc       = kettle::coop::read_tsc();
++                p.seq_id         = static_cast<uint32_t>(slot.id);
++                p.kv_pos         = static_cast<uint32_t>(std::max<int32_t>(0, slot.prompt.n_tokens()));
++                p.event_kind     = kettle::coop::GpuEventKind::PreVerifyLaunch;
++                p.n_committed    = slot.coop_n_pending;
++                for (uint8_t i = 0; i < slot.coop_n_pending; ++i) {
++                    p.committed_toks[i] = slot.coop_pending_toks[i];
++                }
++                const size_t nd = std::min<size_t>(slot.spec_draft.size(), 8u);
++                p.n_active_draft = static_cast<uint8_t>(nd);
++                for (size_t i = 0; i < nd; ++i) {
++                    p.active_tree_toks[i]   = static_cast<uint32_t>(slot.spec_draft[i]);
++                    p.active_tree_parent[i] = (i == 0u) ? static_cast<int8_t>(-1) : static_cast<int8_t>(i - 1u);
++                }
++                p.step_flags = base_flags | (!slot.coop_seq_started ? kettle::coop::kStepFlagResetSeq : 0u);
++                slot.coop_last_epoch  = coop.publish_step(p);
++                slot.coop_n_pending   = 0;
++                slot.coop_seq_started = true;
++                continue;
++            }
++
++            if (slot.state == SLOT_STATE_GENERATING && slot.i_batch >= off && slot.i_batch < end_idx) {
++                kettle::coop::GpuStepPayload p{};
++                p.emit_tsc    = kettle::coop::read_tsc();
++                p.seq_id      = static_cast<uint32_t>(slot.id);
++                p.kv_pos      = static_cast<uint32_t>(std::max<int32_t>(0, slot.prompt.n_tokens()));
++                p.event_kind  = kettle::coop::GpuEventKind::PreVerifyLaunch;
++                p.n_committed = slot.coop_n_pending;
++                for (uint8_t i = 0; i < slot.coop_n_pending; ++i) {
++                    p.committed_toks[i] = slot.coop_pending_toks[i];
++                }
++                p.step_flags = base_flags | (!slot.coop_seq_started ? kettle::coop::kStepFlagResetSeq : 0u);
++                slot.coop_last_epoch  = coop.publish_step(p);
++                slot.coop_n_pending   = 0;
++                slot.coop_seq_started = true;
++                continue;
++            }
++
++            if (slot.state == SLOT_STATE_DONE_PROMPT && slot.i_batch >= off && slot.i_batch < end_idx) {
++                kettle::coop::GpuStepPayload p{};
++                p.emit_tsc   = kettle::coop::read_tsc();
++                p.seq_id     = static_cast<uint32_t>(slot.id);
++                p.kv_pos     = static_cast<uint32_t>(std::max<int32_t>(0, slot.prompt.n_tokens()));
++                p.event_kind = kettle::coop::GpuEventKind::PrefillChunk;
++                uint32_t rev_toks[16] = {};
++                uint8_t  rev_n        = 0;
++                int32_t  scanned      = 0;
++                const int32_t start_bi = std::min<int32_t>(slot.i_batch, end_idx - 1);
++                for (int32_t bi = start_bi; bi >= off && rev_n < 16u && scanned < 64; --bi, ++scanned) {
++                    const auto & bt = batch.tokens[bi];
++                    if (bt.id_slot == slot.id && bt.token >= 0) {
++                        rev_toks[rev_n++] = static_cast<uint32_t>(bt.token);
++                    }
++                }
++                p.n_committed = rev_n;
++                for (uint8_t k = 0; k < rev_n; ++k) {
++                    p.committed_toks[k] = rev_toks[rev_n - 1u - k];
++                }
++                p.step_flags = base_flags | kettle::coop::kStepFlagResetSeq;
++                slot.coop_last_epoch  = coop.publish_step(p);
++                slot.coop_n_pending   = 0;
++                slot.coop_seq_started = true;
++            }
++        }
++    }
++
+     // context size of a single slot, capped by --kv-unified-per-slot and by the training context of the model
+     int n_ctx_slot() const {
+         int res = llama_n_ctx_seq(ctx_tgt);

@@ -8,6 +8,53 @@
 
 ---
 
+## 0. RDNA1 V10 Kernel & Coexistence Pass (Latest — Verified on `Vulkan0`)
+
+V10 switches rotated activation buffers (`mul_mat_id_tb_rot`, `mul_mat_id_tb`, `inkling2_nf`, `inkling2_nf_eora`) from int8 (`unpackSnorm4x8` per lane) to **F32 with biased `uint8` codebook + scalar-broadcast `FORCE_UNIFORM=1`**, fuses EoRA rank-32 directly into `inkling2_nf_eora`, adds 8-byte odd-row `TOP_K` `a_offset`/`d_offset` + `intBitsToFloat` fix (`534/534` PASS), and integrates **UsualKettle** dual-mode coexistence (`KettleGpuGateShm` 256 B producer + `KettleCoopShm` ABI v2 client, `1,221,248 B`).
+
+### V10 vs V9 Op Microbenchmarks (`test-backend-ops perf -b Vulkan0`)
+
+**`MUL_MAT_ID_TB` (`n_mats=128, n_used=8, m=2304`, `FORCE_UNIFORM=1`):**
+
+| Shape | V9 Baseline | **V10 Winner (`FORCE_UNIFORM=1`)** | Speedup |
+| --- | ---: | ---: | ---: |
+| `n=1, k=2304` (decode) | `264.67 us` (`320.91 GFLOPS`) | **`199.71 us` (`425.28 GFLOPS`)** | **`1.33×`** |
+| `n=1, k=1152` (decode) | `134.60 us` (`315.52 GFLOPS`) | **`107.49 us` (`395.10 GFLOPS`)** | **`1.25×`** |
+| `n=32, k=2304` (draft/verify) | `17,007.78 us` (`159.80 GFLOPS`) | **`9,115.72 us` (`298.16 GFLOPS`)** | **`1.87×`** |
+| `n=32, k=1152` (draft/verify) | `8,570.86 us` (`158.56 GFLOPS`) | **`4,594.16 us` (`295.80 GFLOPS`)** | **`1.87×`** |
+| `n=512, k=2304` (prefill) | `60,021.00 us` (`724.52 GFLOPS`) | **`42,178.67 us` (`1.03 TFLOPS`)** | **`1.42×`** |
+| `n=512, k=1152` (prefill) | `30,272.97 us` (`718.24 GFLOPS`) | **`21,454.10 us` (`1.01 TFLOPS`)** | **`1.41×`** |
+
+**`INKLING2_nf` (`STEP=32, FORCE_UNIFORM=1, no T32, BLOCK=min(nv, 4)`):**
+
+| Shape | V9 Baseline | **V10 Winner** | Delta |
+| --- | ---: | ---: | ---: |
+| `m=3072, n=1, k=2304, b=4` | `24.50 us` (`577.70 GFLOPS`) | **`23.40 us` (`604.86 GFLOPS`)** | **`1.05×` faster** |
+| `m=1024, n=1, k=2304, b=5` | **`12.22 us` (`386.16 GFLOPS`)** | `15.79 us` (`298.86 GFLOPS`) | `0.77×` |
+| `m=2304, n=1, k=3072, b=4` | **`24.90 us` (`568.59 GFLOPS`)** | `27.19 us` (`520.68 GFLOPS`) | `0.92×` |
+| `m=3072, n=32, k=2304, b=4` | **`409.51 us` (`1.11 TFLOPS`)** | `498.90 us` (`907.97 GFLOPS`) | `0.82×` |
+| `m=1024, n=32, k=2304, b=5` | **`314.32 us` (`480.39 GFLOPS`)** | `400.27 us` (`377.23 GFLOPS`) | `0.79×` |
+| `m=2304, n=32, k=3072, b=4` | **`523.47 us` (`865.35 GFLOPS`)** | `690.12 us` (`656.39 GFLOPS`) | `0.76×` |
+| `m=3072, n=512, k=2304, b=4` | `4,802.48 us` (`1.51 TFLOPS`) | **`4,527.21 us` (`1.60 TFLOPS`)** | **`1.06×` faster** |
+| `m=1024, n=512, k=2304, b=5` | `1,758.77 us` (`1.37 TFLOPS`) | **`1,599.92 us` (`1.51 TFLOPS`)** | **`1.10×` faster** |
+| `m=2304, n=512, k=3072, b=4` | `4,922.41 us` (`1.47 TFLOPS`) | **`4,660.14 us` (`1.56 TFLOPS`)** | **`1.06×` faster** |
+
+**V10 Ablation Rejected (`INKLING2_nf`):**
+- `STEP=64 + FORCE_UNIFORM + T32 + BLOCK=4`: faster `n=1` (`23.59 us` b=4, `13.29 us` b=5), **rejected** because `n=512` regressed to `6,275.18 us` (`1.15 TFLOPS`) from doubled VGPR pressure (`cv[16]`).
+- `STEP=32 + FORCE_UNIFORM + T32 + BLOCK=2`: fastest `n=32` (`483.99 us` b=4, `372.18 us` b=5), **rejected** because doubled `T32` LDS table slowed `n=512` to `4,994.83 us` (`1.45 TFLOPS`) and `n=1` to `25.04 us`.
+
+**V10 Op Tests (`test-backend-ops test -b Vulkan0` — `1,349/1,349` = 100% PASS):**
+- `MUL_MAT_ID_TB`: **32/32 OK** (`0 warn, 0 fail, 0 invalid`; F32 activations reduced GPU-vs-CPU NMSE to `2.93e-13..4.50e-12`, `cos=1.000000`)
+- `INKLING2_nf`: **85/85 OK** (`0 warn, 0 fail, 0 invalid`)
+- `INKLING2_nf_eora`: **4/4 OK** (`0 warn, 0 fail, 0 invalid`)
+- `TOPK_MOE`: **694/694 OK** (`0 warn, 0 fail, 0 invalid`)
+- `TOP_K`: **534/534 OK** (`0 warn, 0 fail, 0 invalid` — includes `k=1, inf=1` fix and 8-byte odd-row `a_offset`/`d_offset`)
+- `/kettle_gpu_gate_v1` POSIX shm verified live (`magic=0x4B4554544C474154`, `tsc_hz=3600000000`, `producer_epochs=4163`).
+
+*Live end-to-end V10 `llama-server` tok/s benchmarking is pending VRAM release from an external `gemma4-12b-it` server (`:8104`, leaving `1,015.2 MiB` reclaimable vs `5,101.6 MiB` required for `--profile coexist`). All full-server end-to-end figures below are from the verified V9 run.*
+
+---
+
 ## 1. Stage 2 Baseline → RDNA1 V9 Optimization Pass (`+10–40%` End-to-End)
 
 All runs: `16K` context, `q4_0/q4_0` KV, `DRAFT=3`, `q4_0/q4_0` draft KV, `-ngl 99 -ngld 99 -fa on -ot token_embd.weight=CPU -b 512 -ub 256 --spec-draft-n-ubatch 64`.
