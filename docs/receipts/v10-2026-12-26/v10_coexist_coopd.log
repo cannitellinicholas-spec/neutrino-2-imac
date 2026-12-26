@@ -1,0 +1,3 @@
+[kettle-coopd] attached shm=/kettle_coop_n2 pid=22140 gpu_pid=22075 vocab=200058 (gguf:/Users/nicholascannitelli/.gemini/antigravity/scratch/neutrino2-imac/artifacts/neutrino-2-packed.gguf) wait=PAUSE/YIELD-fallback avx2=on start_epoch=0
+[kettle-coopd] producer exited/restarting; detaching shm=/kettle_coop_n2
+[kettle-coopd] exit epochs=826 pruned=275 rejected=151 full_masks=0 ring_skips=0 verify_p50_us=2.01 verify_p95_us=5.39 verify_p99_us=7.15 verify_max_us=191.24
