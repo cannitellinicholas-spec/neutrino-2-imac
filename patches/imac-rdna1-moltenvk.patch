@@ -736,7 +736,7 @@ index be7d5bfba..85c4aef0b 100644
      // [2] is for whether to take n_experts from spec constant (0) or push constant (1)
      vk_pipeline pipeline_topk_moe[num_topk_moe_pipelines][2];
 diff --git a/ggml/src/ggml-vulkan/ggml-vulkan.cpp b/ggml/src/ggml-vulkan/ggml-vulkan.cpp
-index f0b5442b4..fa62503f8 100644
+index f0b5442b4..4ba072198 100644
 --- a/ggml/src/ggml-vulkan/ggml-vulkan.cpp
 +++ b/ggml/src/ggml-vulkan/ggml-vulkan.cpp
 @@ -1,4 +1,7 @@
@@ -802,7 +802,7 @@ index f0b5442b4..fa62503f8 100644
 +                const uint32_t split = tb_can_split ? 1u << i : 1;
 +                ggml_vk_create_pipeline(device, device->pipeline_mul_mat_id_tb[i], "mul_mat_id_tb", tb_spv_len, tb_spv_data, "main", 8, sizeof(vk_op_mul_mat_id_tb_push_constants), {tb_rows, 1, 1}, {split, 1, 0, split*tb_rows, 1}, 1, true, split > 1, split > 1 ? device->subgroup_size : 0);
 +
-+                // for a few tokens, most matrices have a single vector
++                // for a few tokens, most matrices have a single vector — cap split at 2 (measured +2.65% geomean vs 4 on RDNA1)
 +                const uint32_t split_few = std::min(split, 2u);
 +                ggml_vk_create_pipeline(device, device->pipeline_mul_mat_id_tb_few[i], "mul_mat_id_tb_few", tb_spv_len, tb_spv_data, "main", 8, sizeof(vk_op_mul_mat_id_tb_push_constants), {tb_rows, 1, 1}, {split_few, GGML_VK_TB_GROUP_FEW, 1, split_few*tb_rows, 1}, 1, true, split_few > 1, split_few > 1 ? device->subgroup_size : 0);
 +            }
@@ -1194,7 +1194,33 @@ index f0b5442b4..fa62503f8 100644
          break;
  
      case GGML_OP_FLASH_ATTN_EXT:
-@@ -17449,7 +17828,8 @@ void ggml_backend_vk_get_device_memory(int device, size_t * free, size_t * total
+@@ -16487,6 +16866,8 @@ static ggml_status ggml_backend_vk_graph_compute(ggml_backend_t backend, ggml_cg
+     uint32_t submit_count = 0;
+     uint64_t batch_flops = 0;
+     uint64_t total_flops = 0;
++    // Start small, so that the GPU does not wait long for its first work. Then grow, because it idles between two submissions (opt-9).
++    uint32_t nodes_per_submit = std::min(25u, ctx->device->max_nodes_per_submit);
+     uint64_t flops_cap = 200'000'000'000ULL;
+ 
+     // On weaker AMD GPUs larger submissions can hit a driver timeout, submit more often to avoid this
+@@ -16529,6 +16910,7 @@ static ggml_status ggml_backend_vk_graph_compute(ggml_backend_t backend, ggml_cg
+             flops_per_submit *= 2;
+         }
+         submit_count++;
++        nodes_per_submit = std::min(2*nodes_per_submit, ctx->device->max_nodes_per_submit);
+     };
+ 
+     for (int i = 0; i < cgraph->n_nodes; i++) {
+@@ -16813,7 +17195,7 @@ static ggml_status ggml_backend_vk_graph_compute(ggml_backend_t backend, ggml_cg
+ 
+         // Signal the almost_ready fence when the graph is mostly complete (< 20% remaining)
+         bool almost_ready = (cgraph->n_nodes - i) < cgraph->n_nodes / 5;
+-        bool submit = (submitted_nodes >= ctx->device->max_nodes_per_submit) ||
++        bool submit = (submitted_nodes >= nodes_per_submit) ||
+                       (flops_per_submit != 0 && batch_flops >= flops_per_submit) ||
+                       (i + ctx->num_additional_fused_ops >= last_node) ||
+                       (almost_ready && !ctx->almost_ready_fence_pending);
+@@ -17449,7 +17831,8 @@ void ggml_backend_vk_get_device_memory(int device, size_t * free, size_t * total
      vk::PhysicalDeviceMemoryBudgetPropertiesEXT budgetprops;
      vk::PhysicalDeviceMemoryProperties2 memprops = {};
      const bool membudget_supported = vk_instance.device_supports_membudget[device];
@@ -1204,7 +1230,7 @@ index f0b5442b4..fa62503f8 100644
  
      if (membudget_supported) {
          memprops.pNext = &budgetprops;
-@@ -17475,6 +17855,23 @@ void ggml_backend_vk_get_device_memory(int device, size_t * free, size_t * total
+@@ -17475,6 +17858,23 @@ void ggml_backend_vk_get_device_memory(int device, size_t * free, size_t * total
              }
          }
      }
@@ -1228,7 +1254,7 @@ index f0b5442b4..fa62503f8 100644
  }
  
  static vk::PhysicalDeviceType ggml_backend_vk_get_device_type(int device_idx) {
-@@ -17811,8 +18208,8 @@ static bool ggml_backend_vk_device_supports_op(ggml_backend_dev_t dev, const ggm
+@@ -17811,8 +18211,8 @@ static bool ggml_backend_vk_device_supports_op(ggml_backend_dev_t dev, const ggm
                  if ((op->src[1]->type == GGML_TYPE_BF16) != (op->src[2]->type == GGML_TYPE_BF16)) {
                      return false;
                  }
@@ -1239,7 +1265,7 @@ index f0b5442b4..fa62503f8 100644
                      return false;
                  }
                  return true;
-@@ -18012,6 +18409,10 @@ static bool ggml_backend_vk_device_supports_op(ggml_backend_dev_t dev, const ggm
+@@ -18012,6 +18412,10 @@ static bool ggml_backend_vk_device_supports_op(ggml_backend_dev_t dev, const ggm
                  if (!ggml_is_contiguous(op) || !ggml_is_contiguous(op->src[0])) {
                      return false;
                  }
@@ -1250,7 +1276,7 @@ index f0b5442b4..fa62503f8 100644
                  // large k falls back to radix-select
                  const uint32_t min_pipeline =
                      std::max((uint32_t) log2f(float(op->ne[0])) + 1, device->subgroup_size_log2);
-@@ -18256,6 +18657,28 @@ static bool ggml_backend_vk_device_supports_op(ggml_backend_dev_t dev, const ggm
+@@ -18256,6 +18660,28 @@ static bool ggml_backend_vk_device_supports_op(ggml_backend_dev_t dev, const ggm
  
                  return true;
              }
@@ -1279,7 +1305,7 @@ index f0b5442b4..fa62503f8 100644
          case GGML_OP_SSM_CONV:
              return op->src[0]->type == GGML_TYPE_F32;
          case GGML_OP_CONV_TRANSPOSE_1D:
-@@ -18869,6 +19292,9 @@ std::string vk_perf_logger::get_node_fusion_name(const ggml_tensor * node, const
+@@ -18869,6 +19295,9 @@ std::string vk_perf_logger::get_node_fusion_name(const ggml_tensor * node, const
              " (" << node->src[0]->ne[0] << "," << node->src[0]->ne[1] << "," << node->src[0]->ne[2] << "," << node->src[0]->ne[3] << ")";
          return name.str();
      }
@@ -2160,10 +2186,10 @@ index 000000000..5647431ec
 +#endif
 diff --git a/ggml/src/ggml-vulkan/vulkan-shaders/inkling2_nf.comp b/ggml/src/ggml-vulkan/vulkan-shaders/inkling2_nf.comp
 new file mode 100644
-index 000000000..dc94625fc
+index 000000000..1d29804c9
 --- /dev/null
 +++ b/ggml/src/ggml-vulkan/vulkan-shaders/inkling2_nf.comp
-@@ -0,0 +1,134 @@
+@@ -0,0 +1,196 @@
 +#version 450
 +
 +#extension GL_EXT_control_flow_attributes : require
@@ -2176,7 +2202,9 @@ index 000000000..dc94625fc
 +// The codes index a table of int8 values, a group of columns has a scale per row. See ggml-cpu/ops.cpp for the layout.
 +// An invocation takes a row, or part of it, and multiplies it with up to NV vectors at once.
 +
-+#define ROWS 64
++#define ROWS  64
++#define STEP  64 // codes at a time (opt-8)
++#define BLOCK 4  // vectors in scalar registers at a time (opt-8)
 +
 +layout(constant_id = 0) const uint BITS    = 4;
 +layout(constant_id = 1) const uint GROUP   = 128; // columns with the same scale
@@ -2200,10 +2228,17 @@ index 000000000..dc94625fc
 +    float pad1;
 +} p;
 +
-+const uint TABLE    = BITS == 3 ? 0 : BITS == 4 ? 64 : 320; // the values of all pairs of codes
-+const uint N_WORDS  = 16 + GROUP*BITS;  // of a group in 32 rows
++const uint TABLE      = BITS == 3 ? 0 : BITS == 4 ? 64 : 320; // the values of all pairs of codes
++const uint N_WORDS    = 16 + GROUP*BITS;  // of a group in 32 rows
++const uint TABLE_SIZE = 1u << (2*BITS);
 +
 +shared float partial[SPLIT > 1 ? SPLIT*ROWS*NV : 1];
++#ifdef USE_INTEGER_DOT_PRODUCT
++shared uint  table[TABLE_SIZE];
++#else
++// Pre-unpacked fp16x2 pair table in LDS (max 4 KiB): avoids quarter-rate v_mul_lo_u32 on RDNA1.
++shared uint  table_h[TABLE_SIZE];
++#endif
 +
 +#ifdef USE_INTEGER_DOT_PRODUCT
 +int dot4_i8(int a, int b) {
@@ -2238,41 +2273,94 @@ index 000000000..dc94625fc
 +        sum[v]   = 0.0;
 +    }
 +
++    for (uint i = gl_LocalInvocationIndex; i < TABLE_SIZE; i += WG_SIZE) {
++#ifdef USE_INTEGER_DOT_PRODUCT
++        table[i] = data_table[TABLE + i];
++#else
++        const int t = int(data_table[TABLE + i]);
++        table_h[i] = packHalf2x16(vec2(float(bitfieldExtract(t, 0, 8)), float(bitfieldExtract(t, 8, 8))));
++#endif
++    }
++    barrier();
++
 +    for (uint g = part; g < p.n_groups; g += SPLIT) {
 +        const uint  off   = base + g*N_WORDS;
 +        const float scale = unpackHalf2x16(data_a[off + lane/2])[lane & 1];
 +
++#ifdef USE_INTEGER_DOT_PRODUCT
 +        int isum[NV];
 +        [[unroll]] for (uint v = 0; v < NV; ++v) {
 +            isum[v] = 0;
 +        }
-+        // 32 codes take BITS words
-+        for (uint u = 0; u < GROUP/32; ++u) {
-+            uint w[BITS + 1];
-+            [[unroll]] for (uint j = 0; j < BITS; ++j) {
-+                w[j] = data_a[off + 16 + (u*BITS + j)*32 + lane];
++#else
++        float fsum[NV];
++        [[unroll]] for (uint v = 0; v < NV; ++v) {
++            fsum[v] = 0.0;
++        }
++#endif
++        for (uint u = 0; u < GROUP/STEP; ++u) {
++            uint w[STEP/32*BITS + 1];
++            [[unroll]] for (uint j = 0; j < STEP/32*BITS; ++j) {
++                w[j] = data_a[off + 16 + (u*(STEP/32*BITS) + j)*32 + lane];
 +            }
-+            w[BITS] = 0;
++            w[STEP/32*BITS] = 0;
 +
-+            [[unroll]] for (uint i = 0; i < 8; ++i) {
++#ifdef USE_INTEGER_DOT_PRODUCT
++            int c[STEP/4];
++            [[unroll]] for (uint i = 0; i < STEP/4; ++i) {
 +                uint pair[2];
 +                [[unroll]] for (uint j = 0; j < 2; ++j) {
 +                    const uint pos = (2*i + j)*2*BITS;
 +                    const uint s   = pos%32;
-+                    uint code = w[pos/32] >> s;
 +                    if (s + 2*BITS > 32) {
-+                        code |= w[pos/32 + 1] << (32 - s);
++                        pair[j] = table[((w[pos/32 + 1] << (32 - s)) | (w[pos/32] >> s)) & (TABLE_SIZE - 1)];
++                    } else {
++                        pair[j] = table[bitfieldExtract(w[pos/32], int(s), int(2*BITS))];
 +                    }
-+                    pair[j] = data_table[TABLE + (code & ((1u << (2*BITS)) - 1))];
 +                }
-+                const int c = int(pair[0] | (pair[1] << 16));
-+                [[unroll]] for (uint v = 0; v < NV; ++v) {
-+                    isum[v] += dot4_i8(c, int(data_y[y_off[v] + y_scales + (g*GROUP + u*32)/4 + i]));
++                c[i] = int(pair[0] | (pair[1] << 16));
++            }
++            [[unroll]] for (uint b = 0; b < NV; b += BLOCK) {
++                if (NV == 1 || gl_WorkGroupID.x*NV + b < p.n_vecs) {
++                    [[unroll]] for (uint v = b; v < min(b + BLOCK, NV); ++v) {
++                        [[unroll]] for (uint i = 0; i < STEP/4; ++i) {
++                            isum[v] += dot4_i8(c[i], int(data_y[y_off[v] + y_scales + (g*GROUP + u*STEP)/4 + i]));
++                        }
++                    }
 +                }
 +            }
++#else
++            vec4 cv[STEP/4];
++            [[unroll]] for (uint i = 0; i < STEP/4; ++i) {
++                uint pair[2];
++                [[unroll]] for (uint j = 0; j < 2; ++j) {
++                    const uint pos = (2*i + j)*2*BITS;
++                    const uint s   = pos%32;
++                    if (s + 2*BITS > 32) {
++                        pair[j] = table_h[((w[pos/32 + 1] << (32 - s)) | (w[pos/32] >> s)) & (TABLE_SIZE - 1)];
++                    } else {
++                        pair[j] = table_h[bitfieldExtract(w[pos/32], int(s), int(2*BITS))];
++                    }
++                }
++                cv[i] = vec4(unpackHalf2x16(pair[0]), unpackHalf2x16(pair[1]));
++            }
++            [[unroll]] for (uint b = 0; b < NV; b += BLOCK) {
++                if (NV == 1 || gl_WorkGroupID.x*NV + b < p.n_vecs) {
++                    [[unroll]] for (uint v = b; v < min(b + BLOCK, NV); ++v) {
++                        [[unroll]] for (uint i = 0; i < STEP/4; ++i) {
++                            fsum[v] += dot(cv[i], unpackSnorm4x8(data_y[y_off[v] + y_scales + (g*GROUP + u*STEP)/4 + i]));
++                        }
++                    }
++                }
++            }
++#endif
 +        }
 +        [[unroll]] for (uint v = 0; v < NV; ++v) {
++#ifdef USE_INTEGER_DOT_PRODUCT
 +            sum[v] += float(isum[v])*scale*uintBitsToFloat(data_y[y_off[v] + g*GROUP/128]);
++#else
++            sum[v] += fsum[v]*(127.0*scale*uintBitsToFloat(data_y[y_off[v] + g*GROUP/128]));
++#endif
 +        }
 +    }
 +
@@ -2405,15 +2493,18 @@ index 000000000..94bc47873
 +}
 diff --git a/ggml/src/ggml-vulkan/vulkan-shaders/mul_mat_id_tb.comp b/ggml/src/ggml-vulkan/vulkan-shaders/mul_mat_id_tb.comp
 new file mode 100644
-index 000000000..51b6345a7
+index 000000000..66ec99a3d
 --- /dev/null
 +++ b/ggml/src/ggml-vulkan/vulkan-shaders/mul_mat_id_tb.comp
-@@ -0,0 +1,225 @@
+@@ -0,0 +1,330 @@
 +#version 450
 +
 +#extension GL_EXT_control_flow_attributes : require
 +#ifdef USE_INTEGER_DOT_PRODUCT
 +#extension GL_EXT_integer_dot_product : require
++#else
++#extension GL_EXT_shader_explicit_arithmetic_types_int16 : require
++#extension GL_EXT_shader_explicit_arithmetic_types_float16 : require
 +#endif
 +#extension GL_KHR_shader_subgroup_basic : require
 +
@@ -2434,7 +2525,13 @@ index 000000000..51b6345a7
 +layout(local_size_x_id = 3, local_size_y = 1, local_size_z = 1) in;
 +
 +shared float partial[SPLIT > 1 ? SPLIT*ROWS*NV : 1];
++#ifdef USE_INTEGER_DOT_PRODUCT
 +shared uint  codebook[1024]; // a copy, so that the lookups do not wait for the matrix data that is on its way
++#else
++// Pre-unpacked fp16x4 codebook in LDS (8 KiB): avoids quarter-rate v_mul_lo_u32 and bitfieldExtract on RDNA1.
++shared f16vec4 codebook_h16[NV > 8 ? 1024 : 1];
++shared uvec2   codebook_u2[NV <= 8 ? 1024 : 1];
++#endif
 +
 +layout(binding = 0) readonly buffer Data     { uint  data_a[]; };
 +layout(binding = 1) readonly buffer Y        { uint  data_y[]; }; // see mul_mat_id_tb_rot.comp
@@ -2515,7 +2612,20 @@ index 000000000..51b6345a7
 +    }
 +
 +    for (uint i = gl_LocalInvocationIndex; i < 1024; i += WG_SIZE) {
++#ifdef USE_INTEGER_DOT_PRODUCT
 +        codebook[i] = data_codebook[i];
++#else
++        const int c = int(data_codebook[i]);
++        const float c0 = float(bitfieldExtract(c,  0, 8));
++        const float c1 = float(bitfieldExtract(c,  8, 8));
++        const float c2 = float(bitfieldExtract(c, 16, 8));
++        const float c3 = float(bitfieldExtract(c, 24, 8));
++        if (NV <= 8) {
++            codebook_u2[i] = uvec2(packHalf2x16(vec2(c0, c1)), packHalf2x16(vec2(c2, c3)));
++        } else {
++            codebook_h16[i] = f16vec4(float16_t(c0), float16_t(c1), float16_t(c2), float16_t(c3));
++        }
++#endif
 +    }
 +    barrier();
 +
@@ -2531,10 +2641,17 @@ index 000000000..51b6345a7
 +    }
 +
 +    for (uint tile = part; tile < p.n_tiles; tile += SPLIT) {
++#ifdef USE_INTEGER_DOT_PRODUCT
 +        int isum[NV];
 +        [[unroll]] for (uint v = 0; v < NV; ++v) {
 +            isum[v] = 0;
 +        }
++#else
++        float fsum[NV];
++        [[unroll]] for (uint v = 0; v < NV; ++v) {
++            fsum[v] = 0.0;
++        }
++#endif
 +
 +        // The last 3 words read. The first steps of an even rate wrap around to the end of the tile.
 +        uint w2 = data_a[base + 32*(n_words - 2)];
@@ -2565,6 +2682,7 @@ index 000000000..51b6345a7
 +            const uint lo = funnel_shift(w1, w0, shift);
 +            const uint hi = funnel_shift(w2, w1, shift);
 +
++#ifdef USE_INTEGER_DOT_PRODUCT
 +            int w[4];
 +            [[unroll]] for (uint i = 0; i < 4; ++i) {
 +                // 16-bit arithmetic: the bits above are garbage, and are cut off before they matter
@@ -2600,16 +2718,89 @@ index 000000000..51b6345a7
 +                    }
 +                }
 +            }
++#else
++            vec4    wf[NV > 1 && NV <= 8 ? 4 : 1];
++            f16vec4 wf_h[NV > 8 ? 4 : 1];
++            [[unroll]] for (uint i = 0; i < 4; ++i) {
++                // Pure uint16 trellis hash: lowers to full-rate v_mul_lo_u16 on RDNA1 (vs quarter-rate u32 mul).
++                uint16_t m16 = uint16_t(funnel_shift(hi, lo, (3 - i)*rate));
++                m16 ^= m16 >> uint16_t(8);
++                m16 *= uint16_t(0x88B5u);
++                m16 ^= m16 >> uint16_t(7);
++                m16 *= uint16_t(0xDB2Du);
++                m16 ^= m16 >> uint16_t(9);
++                const uint m = uint(m16);
++                const uint rot = m >> 14;
++                const uint sgn = (m >> 10) & 0xFu;
++
++                if (NV <= 8) {
++                    // Branchless XOR path: fastest for tb (NV=1) and tb_few (NV=8) draft verify.
++                    const uvec2 h = codebook_u2[m & 1023u];
++                    uint lo_h = (rot & 1u) != 0u ? ((h.x >> 16) | (h.y << 16)) : h.x;
++                    uint hi_h = (rot & 1u) != 0u ? ((h.y >> 16) | (h.x << 16)) : h.y;
++                    if ((rot & 2u) != 0u) {
++                        const uint tmp = lo_h; lo_h = hi_h; hi_h = tmp;
++                    }
++                    lo_h ^= ((sgn & 1u) << 15) | ((sgn & 2u) << 30);
++                    hi_h ^= ((sgn & 4u) << 13) | ((sgn & 8u) << 28);
++                    const vec4 wv = vec4(unpackHalf2x16(lo_h), unpackHalf2x16(hi_h));
++                    if (NV == 1) {
++                        fsum[0] += dot(wv, unpackSnorm4x8(data_y[y_off[0] + 4 + tile*144 + t + i]));
++                    } else {
++                        wf[i] = wv;
++                    }
++                } else {
++                    // Packed f16vec4 path: halves VGPRs for tb_grouped (NV=32) prefill (+23% GFLOPS).
++                    f16vec4 h = codebook_h16[m & 1023u];
++                    if ((rot & 1u) != 0u) h = h.yzwx;
++                    if ((rot & 2u) != 0u) h = h.zwxy;
++                    h = f16vec4(
++                        (sgn & 1u) != 0u ? -h.x : h.x,
++                        (sgn & 2u) != 0u ? -h.y : h.y,
++                        (sgn & 4u) != 0u ? -h.z : h.z,
++                        (sgn & 8u) != 0u ? -h.w : h.w);
++                    wf_h[i] = h;
++                }
++            }
++            if (NV > 1 && NV <= 8) {
++                [[unroll]] for (uint b = 0; b < NV; b += BLOCK) {
++                    if (b < n) {
++                        [[unroll]] for (uint v = b; v < min(b + BLOCK, NV); ++v) {
++                            [[unroll]] for (uint i = 0; i < 4; ++i) {
++                                fsum[v] += dot(wf[i], unpackSnorm4x8(data_y[y_off[v] + 4 + tile*144 + t + i]));
++                            }
++                        }
++                    }
++                }
++            } else if (NV > 8) {
++                [[unroll]] for (uint b = 0; b < NV; b += BLOCK) {
++                    if (b < n) {
++                        [[unroll]] for (uint v = b; v < min(b + BLOCK, NV); ++v) {
++                            [[unroll]] for (uint i = 0; i < 4; ++i) {
++                                fsum[v] += dot(vec4(wf_h[i]), unpackSnorm4x8(data_y[y_off[v] + 4 + tile*144 + t + i]));
++                            }
++                        }
++                    }
++                }
++            }
++#endif
 +        }
 +        [[unroll]] for (uint v = 0; v < NV; ++v) {
++#ifdef USE_INTEGER_DOT_PRODUCT
 +            sum[v] += float(isum[v])*uintBitsToFloat(data_y[y_off[v] + tile]);
++#else
++            // unpackSnorm4x8 divides int8 in [-127, 127] by 127.0 exactly; compensate once per tile.
++            sum[v] += fsum[v]*(127.0*uintBitsToFloat(data_y[y_off[v] + tile]));
++#endif
 +        }
 +        base += SPLIT*32*n_words;
 +    }
 +
 +    if (SPLIT > 1) {
 +        [[unroll]] for (uint v = 0; v < NV; ++v) {
-+            partial[v*SPLIT*ROWS + local] = sum[v];
++            if (v < n) {
++                partial[v*SPLIT*ROWS + local] = sum[v];
++            }
 +        }
 +        barrier();
 +        if (part > 0) {
@@ -2617,7 +2808,9 @@ index 000000000..51b6345a7
 +        }
 +        [[unroll]] for (uint i = 1; i < SPLIT; ++i) {
 +            [[unroll]] for (uint v = 0; v < NV; ++v) {
-+                sum[v] += partial[v*SPLIT*ROWS + i*ROWS + local];
++                if (v < n) {
++                    sum[v] += partial[v*SPLIT*ROWS + i*ROWS + local];
++                }
 +            }
 +        }
 +    }

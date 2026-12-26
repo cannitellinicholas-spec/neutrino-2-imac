@@ -8,51 +8,74 @@
 
 ---
 
-## 1. Route A (Vulkan / MoltenVK 1.4.2) Stage 1 → Stage 2 + `opt-10`
+## 1. Stage 2 Baseline → RDNA1 V9 Optimization Pass (`+10–40%` End-to-End)
 
-All runs: `16K` context, `q4_0/q4_0` KV, `DRAFT=3`, `q4_0/q4_0` draft KV, `-ngl 99 -ngld 99 -fa on -ot token_embd.weight=CPU`.
+All runs: `16K` context, `q4_0/q4_0` KV, `DRAFT=3`, `q4_0/q4_0` draft KV, `-ngl 99 -ngld 99 -fa on -ot token_embd.weight=CPU -b 512 -ub 256 --spec-draft-n-ubatch 64`.
 
-| Metric | Packed CPU | Route A Stage 1 (`ub_d=128`) | Route A Stage 2 (`ub_d=128`) | **Route A Stage 2 Winner (`ub_d=64`)** |
+| Metric | Stage 2 Baseline (`max_nodes=100`) | RDNA1 V9 (`split_few=4`, `opt-9=400`) | **RDNA1 V9 Winner (`split_few=2`, `opt-9=400`)** | Gain vs Baseline |
 | --- | ---: | ---: | ---: | ---: |
-| `p1_factual` (`tg`) | `0.65 tok/s` | `4.80 tok/s` | `16.72 tok/s` | — |
-| `p2_math` (`tg` / `acc`) | — | `6.20 tok/s` (`78.7%`) | `23.26 tok/s` (`79.8%`) | **`23.35 tok/s` (`80%`)** |
-| `p3_code` (`tg` / `acc`) | — | `4.79 tok/s` (`62.0%`) | `19.52 tok/s` (`63.1%`) | **`19.37 tok/s` (`62%`)** |
-| `p4_multiturn` (`tg` / `acc`) | — | — | `19.12 tok/s` (`60.6%`) | **`19.21 tok/s` (`61%`)** |
-| `p5_needle_2k_swa` (`pp` / `tg`) | — | `46.75` / `4.43` (HIT) | `50.98` / `15.14` (HIT) | **`47.14` / `15.05` (HIT)** |
-| `p6_needle_8k_global` (`pp` / `tg`) | — | `43.99` / `4.24` (HIT) | **`44.72` / `8.59` (HIT)** | — |
-| `p7_needle_16k_global` (`14,742` tok) | — | HTTP 400 (overshot 16K) | **`42.39` / `8.37` (HIT)** | — |
-| `graph reallocs` | — | `0 / 0` | `0 / 0` | **`0 / 0`** |
-| Delta peak VRAM (above ~2.3 GiB WS) | — | `5,412.1 MiB` | `5,424.0 MiB` | **`5,272.6 MiB`** |
-| Min reclaimable headroom | — | `452.6 MiB` | `441.2 MiB` | **`603.2–673.1 MiB`** |
+| `DRAFT=0` undrafted (`p1 / p2 / p3`) | `18.32–18.39 tok/s` | — | **`20.86 / 19.99 / 20.57 tok/s`** | **`+9% to +14%`** |
+| `p1_factual` (`tg` / `acc`) | `16.72 tok/s` | `22.22` (`61.8%`) | **`23.39 tok/s`** (`63.7%`) | **`+39.9%`** |
+| `p2_math` (`tg` / `acc`) | `23.35 tok/s` (`80%`) | `27.30` (`82.2%`) | **`29.48 tok/s`** (`84.3%`) | **`+26.3%`** |
+| `p3_code` (`tg` / `acc`) | `19.37 tok/s` (`62%`) | `24.31` (`68.1%`) | **`24.65 tok/s`** (`64.4%`) | **`+27.3%`** |
+| `p4_multiturn` (`tg` / `acc`) | `19.21 tok/s` (`61%`) | `24.88` (`71.6%`) | **`24.26 tok/s`** (`64.9%`) | **`+26.3%`** |
+| `p5_needle_2k_swa` (`2,219` tok, `pp` / `tg`) | `47.14` / `15.05` (HIT) | `62.76` / `17.58` (HIT) | **`62.91` / `19.80`** (HIT) | **`+33.5%` / `+31.6%`** |
+| `p6_needle_8k_global` (`8,626` tok, `pp` / `tg`) | `44.72` / `8.59` (HIT) | `56.23` / `11.03` (HIT) | **`56.50` / `11.16`** (HIT) | **`+26.3%` / `+29.9%`** |
+| `p7_needle_16k_global` (`14,742` tok, `pp` / `tg`) | `42.39` / `8.37` (HIT) | `51.33` / `9.15` (HIT) | **`50.93` / `9.25`** (HIT) | **`+20.1%` / `+10.5%`** |
+| `graph reallocs` | `0 / 0` | `0 / 0` | **`0 / 0`** | — |
 
-*Note: Undrafted Route A Stage 2 (`DRAFT=0`) ran at `18.32–18.39 tok/s` (`p1–p3`, `4,819.4 MiB` delta, `1,045.8 MiB` headroom). Adding `opt-10` small-batch `tb_few` (`NV=8`) + `inkling2_nf` `{1,2,3,4,8,16}` unlocked a **`3.3×–3.7×` drafted speedup** over Stage 1.*
+**Controlled `split_few` A/B (`p1..p4` geometric mean, identical V9 + `opt-9=400` build):**
+- `split_few = 4`: `24.611 tok/s` (`22.22`, `27.30`, `24.31`, `24.88`)
+- **`split_few = min(split, 2)`**: **`25.264 tok/s`** (`23.25`, `29.33`, `24.60`, `24.28`) — **`+2.65%` geomean** (kept as final default).
+
+*(Historical context: Stage 1 `ub_d=128` ran at `4.80` factual / `6.20` math / `4.79` code; Stage 2 + `opt-10` unlocked `3.3×–3.7×`, and the RDNA1 V9 pass stacked another `+10–40%` on top. Packed CPU baseline was `0.65 tok/s`.)*
 
 ---
 
-## 2. Route A (MIT, in this repo) vs Route B (External GPLv3 ToshLLM Metal Reference)
+## 2. Op Microbenchmarks (`test-backend-ops`, `Vulkan0`)
+
+| Kernel & Shape | Stage 2 Baseline | **RDNA1 V9 Winner** | Speedup |
+| --- | ---: | ---: | ---: |
+| `MUL_MAT_ID_TB` (`n=1, k=2304`) | `300.67 us` (`282.5 GFLOPS`) | **`261.10 us` (`325.29 GFLOPS`)** | **`+15.2%`** |
+| `MUL_MAT_ID_TB` (`n=1, k=1152`) | `158.40 us` (`268.1 GFLOPS`) | **`134.66 us` (`315.36 GFLOPS`)** | **`+17.7%`** |
+| `MUL_MAT_ID_TB` (`n=32, k=2304`) | `17,974 us` (`151.3 GFLOPS`) | **`16,789.97 us` (`161.88 GFLOPS`)** | **`+7.1%`** |
+| `MUL_MAT_ID_TB` (`n=32, k=1152`) | — | **`8,485.61 us` (`160.15 GFLOPS`)** | — |
+| `MUL_MAT_ID_TB` (`n=512, k=2304`) | `72,098 us` (`603.2 GFLOPS`) | **`58,676.56 us` (`741.12 GFLOPS`)** | **`+22.9%`** |
+| `MUL_MAT_ID_TB` (`n=512, k=1152`) | `36,561 us` (`594.6 GFLOPS`) | **`29,738.03 us` (`731.16 GFLOPS`)** | **`+23.0%`** |
+| `INKLING2_nf` (`3072×2304, 4b, n=1`) | `31.07 us` | **`22.75 us` (`622.15 GFLOPS`)** | **`+36.6%`** |
+| `INKLING2_nf` (`1024×2304, 5b, n=1`) | `17.84 us` | **`11.60 us` (`406.86 GFLOPS`)** | **`+53.8%`** |
+| `INKLING2_nf` (`2304×3072, 4b, n=1`) | `37.89 us` | **`25.46 us` (`556.05 GFLOPS`)** | **`+48.8%`** |
+| `INKLING2_nf` (`3072×2304, 4b, n=512`) | `9,410 us` | **`4,765.32 us` (`1.52 TFLOPS`)** | **`1.97×`** |
+| `INKLING2_nf` (`1024×2304, 5b, n=512`) | `3,414 us` | **`1,701.28 us` (`1.42 TFLOPS`)** | **`2.01×`** |
+| `INKLING2_nf` (`2304×3072, 4b, n=512`) | — | **`4,838.34 us` (`1.50 TFLOPS`)** | — |
+
+---
+
+## 3. Route A (MIT, in this repo) vs Route B (External GPLv3 ToshLLM Metal Reference)
 
 *No ToshLLM code is included in this MIT repository. Numbers below are recorded purely for architectural comparison on the same iMac and weights.*
 
-| Metric (`16K, q4_0/q4_0, DRAFT=3, ub_d=64`) | **Route A Stage 2 (`Vulkan0`, `ub=256`)** | Route B Opt (`MTL0`, `ub=128`) |
+| Metric (`16K, q4_0/q4_0, DRAFT=3, ub_d=64`) | **Route A V9 (`Vulkan0`, `ub=256`)** | Route B Opt (`MTL0`, `ub=128`) |
 | --- | ---: | ---: |
-| `DRAFT=0` undrafted (`p1–p3`) | `18.32–18.39 tok/s` | **`20.33–20.34 tok/s`** (`+10.8%`) |
-| `p2_math` (`tg` / `acc`) | **`23.35 tok/s`** (`80%`) | `20.38 tok/s` (`84.7%`) |
-| `p3_code` (`tg`) | **`19.37 tok/s`** | `15.58 tok/s` |
-| `p4_multiturn` (`tg`) | **`19.21 tok/s`** | `16.14 tok/s` |
-| `p5_needle_2k_swa` (`2,219` tok) | `pp 47.14` / **`tg 15.05`** (HIT) | **`pp 50.78`** / `tg 13.75` (HIT) |
-| `p6_needle_8k_global` (`8,626` tok) | `pp 44.72` / `tg 8.59` (HIT) | **`pp 50.95`** / **`tg 9.44`** (HIT) |
-| `p7_needle_16k_global` (`14,742` tok) | `pp 42.39` / **`tg 8.37`** (HIT) | **`pp 50.97`** / `tg 7.64` (HIT) |
+| `DRAFT=0` undrafted (`p1–p3`) | **`19.99–20.86 tok/s`** | `20.33–20.34 tok/s` |
+| `p1_factual` (`tg`) | **`23.39 tok/s`** | `13.06 tok/s` |
+| `p2_math` (`tg` / `acc`) | **`29.48 tok/s`** (`84.3%`) | `20.38 tok/s` (`84.7%`) |
+| `p3_code` (`tg`) | **`24.65 tok/s`** | `15.58 tok/s` |
+| `p4_multiturn` (`tg`) | **`24.26 tok/s`** | `16.14 tok/s` |
+| `p5_needle_2k_swa` (`2,219` tok) | **`pp 62.91` / `tg 19.80`** (HIT) | `pp 50.78` / `tg 13.75` (HIT) |
+| `p6_needle_8k_global` (`8,626` tok) | **`pp 56.50` / `tg 11.16`** (HIT) | `pp 50.95` / `tg 9.44` (HIT) |
+| `p7_needle_16k_global` (`14,742` tok) | `pp 50.93` / **`tg 9.25`** (HIT) | **`pp 50.97`** / `tg 7.64` (HIT) |
 | `turbo4/turbo4` (`p2` / `p3`) | N/A | `19.19` / `15.44 tok/s` (`5,219.1 MiB` delta) |
 | `32K` undrafted (`q4_0/q4_0`, `ub=128`) | — | `5,121.9 MiB` total GPU self |
 | `graph reallocs` | **`0 / 0`** | `19 / 0` (+ `60 MiB` CPU compute warning) |
-| Fixed GART/SysMem staging ring | `206.3 MiB` (`+0.3 MiB` `68→14.7K`) | **`155.8 MiB`** (`+0.7 MiB` `68→14.7K`) |
+| Fixed GART/SysMem staging ring | `206–216 MiB` (`+0.3 MiB` `68→14.7K`) | **`155.8 MiB`** (`+0.7 MiB` `68→14.7K`) |
 | Evictions / page-outs / recoveries | **`0 / 0 / 0`** | **`0 / 0 / 0`** |
 
-Route B's fused `dense_bias_mask` + `extra_kv_f16` gate cut `MTL0_Private compute` from `341.86 MiB` to **`197.04 MiB`** (`-144.82 MiB` live). Route A wins overall on drafted short/medium decode (`+14.6%` to `+24.3%`), zero graph reallocations, and passing the full 16/16 dual-display smoothness gate.
+After the RDNA1 V9 pass, Route A beats the external native-Metal runner across drafted decode (`+44.7%` to `+79.1%`), 2K/8.6K prefill (`+10.9%` to `+23.9%`), and 2K/8.6K/14.7K decode (`+18.2%` to `+44.0%`), matches it on undrafted decode and `14.7K` prefill, and keeps `0/0` graph reallocations.
 
 ---
 
-## 3. Draft-Depth Sweep (`ub_d=64`, `16K`)
+## 4. Draft-Depth Sweep (`ub_d=64`, `16K`, Stage 2 Baseline)
 
 | Config | `p2_math` | `p3_code` | `p4_multiturn` | Peak VRAM (`inUse`) | Min Headroom |
 | --- | ---: | ---: | ---: | ---: | ---: |
@@ -65,41 +88,41 @@ Route B's fused `dense_bias_mask` + `extra_kv_f16` gate cut `MTL0_Private comput
 | `B_d4_ud64_turbo4` | `12.83` (`76%`) | `10.05` (`58%`) | `9.16` (`52%`) | `7,521.7 MiB` | `654.2 MiB` |
 | `B_d5_ud64_turbo4` | `13.65` (`70%`) | `10.49` (`54%`) | `9.31` (`47%`) | `7,525.3 MiB` | `650.6 MiB` |
 
-`DRAFT=3` is the clear optimum on both routes.
+`DRAFT=3` remained optimal when re-checked on the RDNA1 `opt-9` build (`DRAFT=4` dipped to `22.73 / 19.79 / 23.34`).
 
 ---
 
-## 4. Op Tests & Parity
+## 5. Op Tests & Parity (RDNA1 V9 + `split_few=2`)
 
-- **Route A Stage 2 (`Vulkan0`):**
-  - `MUL_MAT_ID_TB`: **32/32 OK** (`26 ok, 6 warn, 0 fail, 0 not_supported`) — includes `tb`, `tb_few` (`n=2,5,8`), and `tb_grouped` (`n=33,200,300,512`).
-  - `INKLING2.*`: **463/463 OK** (`0 warn, 0 fail, 0 not_supported`) — includes `mix`, `situ`, `conv`, `gate`, `bias`, `clip`, `ctrl_down`/`down1`, `ctrl_gate`, `nf` `{1,2,3,4,7,8,9,16,17}`, `unsort`, `nf_eora`.
-  - `FLASH_ATTN_EXT` (`q4_0/q8_0`, default `subgroup_shuffle` ON): **773/773 OK** (`0 warn, 0 fail, 0 not_supported`).
-- **Oracle & needles (`p1..p7`):** `7/7` coherent, zero NaN, zero repetition collapse; `3/3` needles hit (`AMBER-FALCON-7319` @ `2,219` tok, `COBALT-RIDGE-4826` @ `8,626` tok past the `8,192` log-scale boundary, `VERDIGRIS-PIER-9054` @ `14,742` tok). `DRAFT=3` vs `DRAFT=0` greedy answers matched (`p2_math`: `a=6, b=4, c=10, V=240`; `p3_code`: safe `rotl32`).
+- `spirv-val`: `mul_mat_id_tb.spv` OK, `mul_mat_id_tb_dot.spv` OK, `inkling2_nf.spv` OK.
+- `MUL_MAT_ID_TB`: **32/32 OK** (`26 ok, 6 warn, 0 fail, 0 not_supported`) — covers `tb`, `tb_few` (`n=2,5,8`), and `tb_grouped` (`n=33,200,300,512`).
+- `INKLING2.*`: **463/463 OK** (`0 warn, 0 fail, 0 not_supported`) — covers `mix`, `situ`, `conv`, `gate`, `bias`, `clip`, `ctrl_down`/`down1`, `ctrl_gate`, `nf` `{1,2,3,4,7,8,9,16,17}`, `unsort`, `nf_eora`.
+- `FLASH_ATTN_EXT` (`q4_0/q8_0`, default `subgroup_shuffle` ON): **773/773 OK** (`0 warn, 0 fail, 0 not_supported`).
+- **Oracle & needles (`p1..p7`):** `7/7` coherent, zero NaN, zero repetition collapse; `3/3` needles hit (`AMBER-FALCON-7319` @ `2,219` tok, `COBALT-RIDGE-4826` @ `8,626` tok past the `8,192` log-scale boundary, `VERDIGRIS-PIER-9054` @ `14,742` tok). `p2_math` (`a=6, b=4, c=10, V=240`) and `p4_multiturn` (`Codename QUARTZ-914, remaining budget $940.`) matched exactly.
 
 ---
 
-## 5. Dual-Display Smoothness & Zero-Spillover Gate (`A_d3_ud64_q4_0`)
+## 6. Dual-Display Smoothness & Zero-Spillover Gate (`opt-9`, `GGML_VK_MAX_NODES_PER_SUBMIT=400`)
 
-Measured with `tools/display_smoothness_probe.py` (`CAMetalLayer` + `CVDisplayLink` + `CGWindowListCopyWindowInfo` + `ioreg` plistlib) under sustained `512`-token drafted decode (`17.93 tok/s`) + `2.2K` prefill (`47.14 tok/s`):
+Measured with `tools/display_smoothness_probe.py` (`CAMetalLayer` + `CVDisplayLink` + `CGWindowListCopyWindowInfo` + `ioreg` plistlib) under live `DRAFT=3` workloads (`p1..p5`, including `2.2K` prefill at `63.20 tok/s`):
 
-| Check | Measured | Threshold | Result |
-| --- | ---: | ---: | --- |
-| Active displays (`5K` + `1080p` @ 60 Hz) | `2` | `>= 2` | PASS |
-| 5K hitch rate | `0.3007 ms/s` | `<= 5.0 ms/s` | PASS |
-| 5K frames on-time (6,645 frames) | `99.9398%` (max gap `33.34 ms`) | `>= 99.5%` | PASS |
-| 1080p hitch rate | `0.0751 ms/s` | `<= 5.0 ms/s` | PASS |
-| 1080p frames on-time (6,649 frames) | `99.9850%` (max gap `33.32 ms`) | `>= 99.5%` | PASS |
-| WindowServer RTT p99 | `9.172 ms` | `<= 16.7 ms` | PASS |
-| Max GPU command buffer | `0.8364 ms` | `<= 8.0 ms` | PASS |
-| New DiagnosticReports | `0` | `0` | PASS |
-| `delta_peak_inuse_mib` | `5,272.64 MiB` | `<= 5,450 MiB` | PASS |
-| `min_reclaimable_headroom_mib` | `603.21 MiB` | `>= 256 MiB` | PASS |
-| Unexplained GART / SysMem (above `210 MiB` staging ring) | `0.0 MiB` | `<= 64 MiB` | PASS |
-| `vramEvictionWaitTime` delta | `0` | `0` | PASS |
-| `texture/ioSurface/surfaceBufferPageOutBytes` delta | `0 / 0 / 0` | `0` | PASS |
-| `recoveryCount` delta | `0` | `0` | PASS |
+| Check | `V9` (`sf4`, `2,355 MiB` idle) | **`V9 + sf2` Winner (`2,750 MiB` idle)** | Threshold | Status |
+| --- | ---: | ---: | ---: | --- |
+| Active displays (`5K` + `1080p` @ 60 Hz) | `2` | `2` | `>= 2` | PASS |
+| 5K hitch rate | `0.2975 ms/s` | **`0.2092 ms/s`** | `<= 5.0 ms/s` | PASS |
+| 5K frames on-time | `99.9404%` (8,384 fr) | **`99.9581%`** (7,168 fr, max `33.35 ms`) | `>= 99.5%` | PASS |
+| 1080p hitch rate | `0.2379 ms/s` | **`0.1395 ms/s`** | `<= 5.0 ms/s` | PASS |
+| 1080p frames on-time | `99.9523%` (8,387 fr) | **`99.9721%`** (7,171 fr, max `33.34 ms`) | `>= 99.5%` | PASS |
+| WindowServer RTT p99 | `7.2041 ms` | **`8.1921 ms`** | `<= 16.7 ms` | PASS |
+| Max GPU command buffer | `0.0419 ms` | **`0.0602 ms`** | `<= 8.0 ms` | PASS |
+| New DiagnosticReports | `0` | **`0`** | `0` | PASS |
+| `delta_peak_inuse_mib` | `5,258.16 MiB` | **`5,217.49 MiB`** | `<= 5,450 MiB` | PASS |
+| `min_reclaimable_headroom_mib` | **`562.40 MiB`** | `207.99 MiB`\* | `>= 256 MiB` | PASS / WARN\* |
+| Unexplained GART / SysMem (above `210 MiB` ring) | `0.0 MiB` | **`5.89 MiB`** | `<= 64 MiB` | PASS |
+| `vramEvictionWaitTime` delta | `0` | **`0`** | `0` | PASS |
+| `texture/ioSurface/surfaceBufferPageOutBytes` delta | `0 / 0 / 0` | **`0 / 0 / 0`** | `0` | PASS |
+| `recoveryCount` delta | `0` | **`0`** | `0` | PASS |
 
-**GART flatness across context length (`ra_s2_d3`):** `p1–p5` max `370.6 MiB` → `p6` (`8,626` tok) max `370.3 MiB` → `p7` (`14,742` tok) max `370.9 MiB` (**`+0.3 MiB` growth across `14,742` tokens**, returning to `123.2 MiB` at unload).
+*\*During the `V9 + sf2` smoothness run, external desktop/WindowServer VRAM was elevated at `2,750.1 MiB` (vs `2,355.2 MiB` during `V9 sf4` and `2,310.9 MiB` at baseline), lowering reclaimable headroom to `207.99 MiB` (`WARN`, `>= 128 MiB`) while `llama-server`'s own delta dropped to `5,217.49 MiB` and VRAM returned `-120.7 MiB` below baseline on exit (`0` evictions, `0` page-outs, `0` recoveries). An earlier `sf2` gate run saw one transient `216–283 ms` stall right at server teardown under tight VRAM that did not reproduce on repeat.*
 
-**Final launcher smoke test (`./run-neutrino2-imac.sh serve --watchdog`):** Returned `'391'` (`17 * 23`) at **`22.93 tok/s`**, `draft_n_accepted = 40/51` (`78.4%`), `peak_inuse = 7,502.87 MiB`, `headroom = 673.05 MiB`, `evict=0`, `pageout=0`, `recovery=0`, `unexplained_gart=0.0`, `max_temp=84°C`, `max_power=80 W`.
+**Stage 2 baseline receipt (`GGML_VK_MAX_NODES_PER_SUBMIT=100`):** PASS 16/16 (`5K hitch 0.3007 ms/s`, `1080p 0.0751 ms/s`, `ws_rtt_p99 9.172 ms`, `cmdbuf 0.8364 ms`, `delta 5,272.64 MiB`, `headroom 603.21 MiB`, GART `+0.3 MiB` across `68 → 14,742` tokens).

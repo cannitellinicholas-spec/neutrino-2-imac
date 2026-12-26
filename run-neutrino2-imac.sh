@@ -53,7 +53,7 @@ DRAFT_UB="64"
 SPEC_TYPE="ngram-mod,draft-dspark"
 DRAFT_KV="q4_0/q4_0"
 DRAFT_KV_EXPLICIT=1
-VK_MAX_NODES="100"
+VK_MAX_NODES="400"
 WATCHDOG=0
 FORCE=0
 DRY_RUN=0
@@ -92,7 +92,7 @@ Options:
   --spec-type <types>      Speculative decoding types via --spec-type
                            (default: ngram-mod,draft-dspark)
   --draft-kv <ctkd>/<ctvd> Optional draft KV cache pair via -ctkd/-ctvd (default: q4_0/q4_0)
-  --vk-max-nodes <int>     Route A only: export GGML_VK_MAX_NODES_PER_SUBMIT (default: 100)
+  --vk-max-nodes <int>     Route A only: export GGML_VK_MAX_NODES_PER_SUBMIT (default: 400)
   --watchdog               Run tools/vram_watchdog.py in background and print summary on exit
   --dry-run                Validate, run pre-flight VRAM check, print command, and exit 0
   --force, --force-unsafe  Bypass pre-flight VRAM / F16>4096 refusals (prints WARNING)

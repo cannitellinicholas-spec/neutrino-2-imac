@@ -10,41 +10,54 @@ Verified `tools/probe_vk_5500xt` capabilities on the 2020 27" iMac (`AMD Radeon 
 - **Shared memory (LDS):** `65,536 B` (`64 KiB`) per workgroup
 - **Max storage buffer range:** `3.76 GB` (`minStorageBufferOffsetAlignment = 16 B`)
 - **Integer dot product (`VK_KHR_shader_integer_dot_product`):** reported present, **but all `4x8BitPacked*Accelerated` flags are `false`** (RDNA1 lacks hardware `v_dot4_i32_i8` / DP4A — that instruction arrived in RDNA2/RDNA3).
+- **32-bit integer multiply (`v_mul_lo_u32`):** **quarter-rate** (4 cycles/Wave32) on RDNA1; `v_mul_lo_u16` and `v_fma_f32` are **full-rate**.
 - **VRAM budget reporting:** MoltenVK reports a fake `8,176 MiB` free (`usage = 0`); actual free dual-display VRAM must be queried via **IOKit** (`AMDRadeonX6000_AMDNavi14GraphicsAccelerator`).
 
-We also evaluated a **native AMD Metal runtime (`Route B`)** built on top of `engeldlgado/toshllm` (GPLv3 — not included in this MIT repo). Native Metal bypassed MoltenVK and ran faster **undrafted** (`+10.8%`) and on **long-context prefill** (`+13.9%` to `+20.2%` at `8.6K–14.7K`), with a smaller staging ring (`155.8` vs `206.3 MiB`). Vulkan/MoltenVK (`Route A`) still won overall for interactive drafted usage because of `opt-10` small-batch verification (`+14.6%` to `+24.3%` faster with `DRAFT=3`), `0/0` graph reallocations, and passing all 16/16 dual-display smoothness checks.
+We also benchmarked an external **native AMD Metal runtime (`Route B`)** built on top of `engeldlgado/toshllm` (GPLv3 — excluded from this MIT repo). Prior to our RDNA1 V9 pass, native Metal beat Vulkan undrafted (`20.34` vs `18.35 tok/s`) and on long-context prefill (`50.97` vs `42.39 tok/s`). After landing the RDNA1 optimizations below, **Vulkan/MoltenVK (`Route A`) now matches or beats native Metal across the board** — `20.86 tok/s` undrafted, `29.48 tok/s` math / `24.65` code / `24.26` multi-turn drafted, `62.91 / 56.50 / 50.93 tok/s` prefill at `2.2K / 8.6K / 14.7K`, and `0/0` graph reallocations.
 
 ---
 
-## 2. 5500 XT (RDNA1 / MoltenVK) Optimizations Already in `patches/imac-rdna1-moltenvk.patch`
+## 2. 5500 XT (RDNA1 / MoltenVK) Optimizations in `patches/imac-rdna1-moltenvk.patch`
 
 | Area | RDNA1 / MoltenVK Constraint | Implemented Solution |
 | --- | --- | --- |
-| **No HW DP4A (`v_dot4_i32_i8`)** | Calling `dotPacked4x8EXT` fails or emits bad/unaccelerated SPIR-V on RDNA1 (`signed4x8_accel = false`) | Dual SPIR-V builds (`*_dot` vs fallback pure-GLSL `dot4_i8()` using signed `bitfieldExtract`). Fallback SPIR-V declares strictly `Shader` + `GroupNonUniform` (zero `DotProduct` leakage). |
-| **Sparse draft-verify batches (`n ∈ [2, 8]`)** | Emulated `dot4_i8` costs ~15 integer ops each, making wasted lanes in a 32-vector tile brutally expensive | **`opt-10` Path A (`tb_few`, `NV=8, BLOCK=1`)** + multi-size `inkling2_nf` (`NV ∈ {1,2,3,4,8,16}`). Checking `if (b < n)` per vector skips up to `7/8` of wasted emulated dot products (`3.3×–3.7×` speedup over Stage 1!). |
-| **MoltenVK subgroup-arithmetic crash (`#15846`)** | `device->subgroup_arithmetic = false` disables unsafe subgroup arithmetic reductions | Stage 2 `opt-4/6/7` (`inkling2_mix`, `inkling2_clip`, `inkling2_ctrl_down`/`down1` at `WG_SIZE=96`, `inkling2_ctrl_gate`) use pure **shared-memory reductions** (`OpCapability Shader` only — zero `GroupNonUniform` leakage). |
-| **Flash Attention shuffle & `Q4_0`/`Q8_0` KV** | Stock upstream disabled `subgroup_shuffle` on macOS AMD | Enabled `subgroup_shuffle` by default on **MoltenVK >= 1.4.2 (`driverVersion >= 0x000028a2`)** with `GGML_VK_DISABLE_AMD_MOLTENVK_SHUFFLE=1` escape hatch + race-free shmem `D_split` fallback when `SubGroupSize == 0` + `dequant_q4_0_transpose` (`773/773` PASS). |
+| **Quarter-rate `v_mul_lo_u32` (7/step)** | Trellis hash (3 muls) + emulated `dot4_i8` (4 muls) bottlenecked `MUL_MAT_ID_TB` (44–70% of runtime) at `151–282 GFLOPS` and `INKLING2_nf` (11–12%) | Pure `uint16_t` trellis hash (`v_mul_lo_u16`, full-rate) + `unpackSnorm4x8(y)` (exact `== y / 127.0` since `mul_mat_id_tb_rot.comp` scales by `127.0/peak`) + FP32 `dot()` (`v_fma_f32`, exact integer sums up to `2^24 = 16.7M > 9.4M`), multiplied once per tile by `127.0`. |
+| **`V9` hybrid LDS/VGPR codebook (`mul_mat_id_tb.comp`)** | `NV <= 8` (`tb`/`tb_few`) is latency-sensitive; `NV = 32` (`tb_grouped`) is VGPR-pressure sensitive | Split on `NV <= 8` vs `NV > 8`: **`8 KiB` `uvec2 codebook_u2`** with branchless XOR sign-flip + hoisted `vec4 wf[4]` for `NV <= 8` (`325 GFLOPS` @ `n=1`); **`8 KiB` `f16vec4 codebook_h16`** halving `wf` VGPRs for `NV > 8` (`741.1 GFLOPS` @ `n=512`, **`+22.9%`**). |
+| **`opt-8` `inkling2_nf.comp`** | Global `data_table` reads + quarter-rate integer dot held NF back on decode & prefill | `STEP=64, BLOCK=4`, **`4 KiB` LDS `table_h`** (pre-unpacked `fp16x2` pairs), `vec4 cv[16]` reused across 16 vectors + `unpackSnorm4x8(y)` + FP32 `dot()` → **`1.52 TFLOPS` (`1.97×–2.01×` faster)** @ `n=512`, **`+37–54%`** @ `n=1`. |
+| **Guarded LDS reductions (`tb_few`)** | `partial[v]` stored/reduced all 8 slots even when `DRAFT=3` (`n = 4`) | Workgroup-uniform `if (v < n)` guards both `partial` store and reduce loops in `mul_mat_id_tb.comp`. |
+| **`split_few` occupancy tuning** | `SPLIT=4` vs `SPLIT=2` on `tb_few[2]` (`k = 2304`) with 22 CUs and `n ∈ {2,3,4}` | Kept **`split_few = std::min(split, 2u)`** after controlled A/B beat `split_few = split` by **`+2.65%` geomean** (`24.611 → 25.264 tok/s`, `p2_math` `27.30 → 29.48 tok/s`). |
+| **`opt-9` growing submissions** | Static `max_nodes=100` added submit overhead; static `max_nodes=500/2000` starved initial GPU overlap | `nodes_per_submit` starts at `25` and doubles each submit up to `GGML_VK_MAX_NODES_PER_SUBMIT=400`. Verified **`0.209 ms/s` 5K hitch**, **`0.140 ms/s` 1080p hitch**, **`8.19 ms` WS RTT p99**, **`0.060 ms` cmdbuf**. |
+| **Sparse draft-verify batches (`n ∈ [2, 8]`)** | Wasted lanes in a 32-vector tile multiply emulated dot cost | **`opt-10` Path A (`tb_few`, `NV=8, BLOCK=1`)** + multi-size `inkling2_nf` (`NV ∈ {1,2,3,4,8,16}`). Checking `if (b < n)` skips up to `7/8` of wasted dot products (`3.3×–3.7×` over Stage 1). |
+| **No HW DP4A (`v_dot4_i32_i8`)** | Calling `dotPacked4x8EXT` fails or emits unaccelerated SPIR-V (`signed4x8_accel = false`) | Dual SPIR-V builds (`*_dot` vs pure-GLSL fallback declaring strictly `Shader` + `GroupNonUniform`, zero `DotProduct` leakage). |
+| **MoltenVK subgroup-arithmetic crash (`#15846`)** | `device->subgroup_arithmetic = false` disables unsafe subgroup arithmetic reductions | Stage 2 `opt-4/6/7` (`inkling2_mix`, `inkling2_clip`, `inkling2_ctrl_down`/`down1` at `WG_SIZE=96`, `inkling2_ctrl_gate`) use pure **shared-memory reductions**. |
+| **Flash Attention shuffle & `Q4_0`/`Q8_0` KV** | Stock upstream disabled `subgroup_shuffle` on macOS AMD | Enabled `subgroup_shuffle` by default on **MoltenVK >= 1.4.2 (`driverVersion >= 0x000028a2`)** with `GGML_VK_DISABLE_AMD_MOLTENVK_SHUFFLE=1` escape hatch + race-free shmem `D_split` fallback + `dequant_q4_0_transpose` (`773/773` PASS). |
 | **CU count heuristic** | Navi 14 lacks AMD shader-core property extension on MoltenVK | Hard-coded `device->shader_core_count = 22` so occupancy/split heuristics match the 5500 XT's real 22 CUs. |
-| **Dual-display 60 Hz preemption** | Long Vulkan command buffers can stall macOS WindowServer on the shared 5K+1080p dGPU | `opt-9` is held out; `run-neutrino2-imac.sh` caps `GGML_VK_MAX_NODES_PER_SUBMIT=100` (giving `0.30 ms/s` 5K hitch and `9.17 ms` WS RTT p99). |
-| **8 GB dual-display VRAM ceiling** | WindowServer reserves `~1.7–2.3 GiB` driving 5K + 1080p | `-ot token_embd.weight=CPU` saves `467.05 MiB`; `--spec-draft-n-ubatch 64` cuts drafter compute buffer by `~174 MiB`; `macos_amd_vram_helper.h` queries real Navi 14 free VRAM via IOKit. |
-| **Draft `TOP_K` alignment** | Draft head views could violate `minStorageBufferOffsetAlignment` in `ggml_vk_topk` | `supports_op(GGML_OP_TOP_K)` rejects misaligned `view_offs` cleanly instead of crashing. |
-| **Trellis decoder safety** | `rotate_right(x, 0)` invokes shift-by-32 UB on 25% of steps; `NV == 1` doubled dot cost | Keeps `s == 0 ? x : ((x << (32 - s)) | (x >> s))`, single carryless `w_i` on `NV == 1`, and `opt-5` `prealloc_y_need_sync` / `prealloc_split_k_need_sync` WAR barriers. |
+| **8 GB dual-display VRAM ceiling** | WindowServer reserves `~1.7–2.3+ GiB` driving 5K + 1080p | `-ot token_embd.weight=CPU` saves `467.05 MiB`; `--spec-draft-n-ubatch 64` cuts drafter compute buffer by `~174 MiB`; `macos_amd_vram_helper.h` queries real Navi 14 free VRAM via IOKit. |
+| **Draft `TOP_K` alignment & trellis safety** | Misaligned `view_offs` crashed `ggml_vk_topk`; `rotate_right(x, 0)` hit shift-by-32 UB | `supports_op(GGML_OP_TOP_K)` rejects misaligned `view_offs`; `s == 0 ? x : ((x << (32 - s)) | (x >> s))` + `opt-5` WAR barriers. |
 
 *(Bonus finding for anyone building a native Metal runtime on Intel Mac AMD: `AMDRadeonX6000MTLDriver` silently miscompiles `as_type<char4>` in Metal kernels — always use explicit `extract_bits(a, off, 8u)` instead.)*
 
 ---
 
-## 3. Further 5500 XT-Specific Optimizations Worth Trying Next
+## 3. Measured RDNA1 Dead-Ends (Avoid Re-Testing)
 
-If you want to push beyond `23.35 tok/s` drafted / `18.35 tok/s` undrafted on the 5500 XT:
+Every variant below was compiled and benchmarked on the 5500 XT and **rejected** as slower than `V9`:
 
-1. **Benchmark `opt-8` cache-line tiling carefully (VGPR tradeoff):**
-   - We deferred `opt-8-cache-lines.patch` (Path A) because `HEAD 16` + `STEPS 16` raises VGPR pressure on `tb_grouped` (RDNA1 has 256 VGPRs/lane; exceeding ~112 VGPRs cuts wave occupancy sharply). However, `opt-8`'s **`inkling2_nf.comp`** change (`STEP=64`, `shared uint table[]`) is independent of `mul_mat_id_tb.comp`'s `HEAD=16` and can be A/B benchmarked safely for prefill gains.
-2. **Test `split_few = split` (`SPLIT = 4`) on `tb_few[2]` (`k = 2304`):**
-   - Right now `split_few = min(split, 2u)` launches only 4 Wave32s/workgroup (`8 KiB` LDS total). On 22 CUs with `n_tokens ∈ {2, 3, 4}`, `SPLIT = 4` (`12 KiB` LDS, still `< 20%` of 64 KiB) can increase CU saturation during draft verification.
-3. **Skip `v >= n` LDS partial writes in `tb_few`:**
-   - Currently `tb_few` writes and reduces all 8 `partial[v]` slots even when `n < 8`. Guarding the `partial` store/load loops with a workgroup-uniform `if (v < n)` cuts LDS traffic when `DRAFT=3` (`n = 4`).
-4. **Tune `GGML_VK_MAX_NODES_PER_SUBMIT` (and test `opt-9`) against `display_smoothness_probe.py`:**
-   - Our 5K hitch rate is `0.30 ms/s` (`16×` below the `5.0 ms/s` threshold!). Increasing `GGML_VK_MAX_NODES_PER_SUBMIT` from `100` to `150–250` (or enabling `opt-9`'s growing chunks) should recover ~2–4% decode/prefill throughput while likely staying well under `5.0 ms/s` hitch.
-5. **Explore a fast native Metal runtime (eliminating MoltenVK overhead):**
-   - Native Metal already beat Vulkan by **`+10.8%` undrafted** (`20.34` vs `18.35 tok/s`) and **`+20.2%` on `14.7K` prefill** (`50.97` vs `42.39 tok/s`), with `50–97 MiB` less staging GART. It only lost on `DRAFT=3` because it lacked Vulkan's **`tb_few` (`NV=8, BLOCK=1`)** and **`opt-4/6/7` fused kernels**. Porting those + native indexed bias inside `fa.metal` (`HAS_BIAS` specialization, auditing `pf_amd` `maxTotalThreadsPerThreadgroup >= 256`!) could combine Metal's `20+ tok/s` base + `51 tok/s` prefill with `opt-10`'s `26–30+ tok/s` drafted decode and zero dense-bias-mask scratch (`-96 MiB` more VRAM at `16K/ub=128`).
+| Variant | Measured Result | Why It Lost on RDNA1 (`gfx1012`) |
+| --- | --- | --- |
+| `mul_mat_id_tb`: `16 KiB` `shared vec4 codebook_f[1024]` (`AHEAD=2/3`) | `385–388 us` (**`-52%`** vs `255 us`) | 4-word LDS bank conflicts & double LDS traffic |
+| `mul_mat_id_tb`: `uvec2 codebook_h` + `AHEAD=4` | `261.9 us` (vs `255.2 us` @ `AHEAD=2`) | Higher VGPR pressure with no latency gain |
+| `mul_mat_id_tb`: `uint codebook[1024]` + shift-only neg + `unpackSnorm4x8` | `319.5 us` (**`-25%`**) | Extra carryless negate & rotate shifts |
+| `mul_mat_id_tb`: `0 KiB` LDS (direct `data_codebook` L1 reads) | `311.7 us` (**`-22%`**) | L1 miss/serialization overhead while tile streams |
+| `mul_mat_id_tb`: `f16vec4` for all `NV > 1` (including `tb_few`) | `p2_math` `26.53` vs `29.30` | `f16vec4` only wins when VGPR-bound (`NV > 8`); hurts `tb_few` |
+| `inkling2_nf`: `f16vec4 cv[16]` | `827 GFLOPS` vs **`1.52 TFLOPS`** | Repeated `f16 → f32` widening inside `NV=16` loop halves throughput |
+| Static `GGML_VK_MAX_NODES_PER_SUBMIT=2000` | `16.95` vs `18.68 tok/s` (**`-9.3%`**) | Starves initial GPU overlap on decode; use `opt-9` growing chunks |
+
+---
+
+## 4. Remaining Architectural Frontier
+
+At **`29.48 tok/s` math / `24.65` code / `20.86` undrafted / `62.91` 2K pp / `56.50` 8.6K pp / `50.93` 14.7K pp** (with `1.52 TFLOPS` NF and `741 GFLOPS` TB), MoltenVK + RDNA1 has already surpassed our external native-Metal baseline across the board. The only remaining major headroom is:
+1. **Native Metal with `tb_few` + `opt-4/6/7` + native indexed `HAS_BIAS` Flash Attention:** Would eliminate MoltenVK dispatch/translation overhead and the `~50–60 MiB` larger GART ring (`156` vs `206–216 MiB`), potentially pushing drafted decode into the mid-`30s tok/s` while saving `~96 MiB` VRAM at `16K/ub=128`.
+2. **Subgroup-wide tile prefetch / `packed_half` experimentation on `tb_grouped` (`n=32..512`):** `741 GFLOPS` on trellis experts leaves headroom against `1.52 TFLOPS` on `INKLING2_nf`, though `n=512` is already partially bottlenecked by bit-stream unpacking and `16`-bit hash serial dependencies rather than GDDR6 bandwidth (`224 GB/s`).
+3. **Custom native `dot`/ISA exploration (HIP / ROCm / GCN-RDNA1 MSL):** Apple's macOS driver locks out bare-metal HIP, leaving Vulkan/MoltenVK or hand-tuned Metal Shading Language as the practical targets on Intel Macs.
