@@ -85,8 +85,29 @@ Recommended chat sampling flags (matching Fermion's defaults; append after `--`)
 
 Default settings enforced by `run-neutrino2-imac.sh`:
 - `-c 16384 -b 512 -ub 256 -ctk q4_0 -ctv q4_0 -ot token_embd.weight=CPU -ngl 99 -fa on`
-- `-md neutrino-2-draft.gguf -ngld 99 --spec-type ngram-mod,draft-dspark --spec-draft-n-max 3 --spec-draft-n-ubatch 64 --spec-draft-p-min 0 -ctkd q4_0 -ctvd q4_0`
+- `-md neutrino-2-draft.gguf -ngld 99 --spec-type draft-dspark --spec-draft-n-max 3 --spec-draft-n-ubatch 64 --spec-draft-p-min 0 -ctkd q4_0 -ctvd q4_0 --alias neutrino-2`
 - `GGML_VK_MAX_NODES_PER_SUBMIT=400` (`opt-9` growing chunks `25 → 400`, verified `0.21 ms/s` 5K hitch / `8.19 ms` WS RTT p99)
+
+### OpenAI-Compatible API
+
+`./run-neutrino2-imac.sh serve` starts `llama-server` on **`http://127.0.0.1:8090`** with model alias **`neutrino-2`** (override with `--alias <name>`, `--host`, `--port`), exposing:
+- `GET /v1/models`
+- `POST /v1/chat/completions`
+- `POST /v1/completions`
+- `POST /v1/responses`
+- `POST /v1/embeddings`
+- `GET /v1/health` (plus Anthropic `POST /v1/messages`)
+
+```sh
+curl -s http://127.0.0.1:8090/v1/chat/completions \
+  -H 'Content-Type: application/json' \
+  -d '{
+    "model": "neutrino-2",
+    "messages": [{"role": "user", "content": "Say hello in one sentence."}],
+    "temperature": 0.6,
+    "top_p": 0.95
+  }'
+```
 
 ### 4. Verification Tools
 ```sh

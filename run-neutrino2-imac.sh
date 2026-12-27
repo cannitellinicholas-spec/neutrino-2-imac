@@ -82,12 +82,13 @@ BACKEND_SAMPLING=0
 BACKEND_SAMPLING_SET=0
 HOST="127.0.0.1"
 PORT="8090"
+ALIAS="neutrino-2"
 MODEL="$DEFAULT_MODEL"
 DRAFT_N="3"
 DRAFT_MODEL="$DEFAULT_DRAFT_MODEL"
 DRAFT_UB="64"
 DRAFT_UB_SET=0
-SPEC_TYPE="ngram-mod,draft-dspark"
+SPEC_TYPE="draft-dspark"
 SPEC_TYPE_SET=0
 DRAFT_KV="q4_0/q4_0"
 DRAFT_KV_SET=0
@@ -168,6 +169,7 @@ Options:
                            GPU-side sampling via --backend-sampling (ON in coexist)
   --host <addr>            Server bind address (default: 127.0.0.1)
   --port <int>             Server bind port (default: 8090)
+  --alias <name>           OpenAI API model name alias in serve mode (default: neutrino-2; empty disables)
   --model <path>           Override packed GGUF path
                            (default: $FERMION_MODEL_DIR/neutrino-2-packed.gguf)
   --draft-n <int>          Draft tokens max via --spec-draft-n-max; 0 disables drafter
@@ -175,7 +177,7 @@ Options:
   --draft-model <path>     Draft GGUF path (default: $FERMION_MODEL_DIR/neutrino-2-draft.gguf)
   --draft-ub <int>         Draft ubatch via --spec-draft-n-ubatch (default: 64; 32 in coexist)
   --spec-type <types>      Speculative decoding types via --spec-type
-                           (default: ngram-mod,draft-dspark; draft-dspark in coexist)
+                           (default: draft-dspark; pass ngram-mod,draft-dspark to re-enable n-gram cache)
   --draft-kv <ctkd>/<ctvd> Draft KV cache pair via -ctkd/-ctvd (default: q4_0/q4_0;
                            f16/f16 in coexist/coop-boost unless --ultra-safe)
   --otd-draft-embd         Pin draft_embd.weight=CPU via -otd (-40.57 MiB VRAM)
@@ -347,6 +349,8 @@ while [[ $# -gt 0 ]]; do
     --host=*)             HOST="${1#*=}"; shift ;;
     --port)               require_val "$1" $#; PORT="$2"; shift 2 ;;
     --port=*)             PORT="${1#*=}"; shift ;;
+    --alias)              require_val "$1" $#; ALIAS="$2"; shift 2 ;;
+    --alias=*)            ALIAS="${1#*=}"; shift ;;
     --model)              require_val "$1" $#; MODEL="$2"; shift 2 ;;
     --model=*)            MODEL="${1#*=}"; shift ;;
     --draft-n)            require_val "$1" $#; DRAFT_N="$2"; shift 2 ;;
@@ -887,6 +891,7 @@ else
   if [[ "$MODE" == "serve" ]]; then
     # MANDATORY -np 1: prevents llama-server defaulting to 4 slots (+545.9 MiB VRAM blowup).
     CMD+=(-np 1 --host "$HOST" --port "$PORT")
+    if [[ -n "$ALIAS" ]]; then CMD+=(--alias "$ALIAS"); fi
     if [[ -n "$THREADS_HTTP" ]]; then CMD+=(--threads-http "$THREADS_HTTP"); fi
     if [[ -n "$CTX_CHECKPOINTS" ]]; then CMD+=(--ctx-checkpoints "$CTX_CHECKPOINTS"); fi
     if [[ -n "$CACHE_RAM" ]]; then CMD+=(--cache-ram "$CACHE_RAM"); fi
@@ -937,6 +942,9 @@ info "Route:   $ROUTE_LABEL (requested: $ROUTE) | Profile: $PROFILE"
 info "Mode:    $MODE | Binary: $BIN_PATH"
 info "Model:   $MODEL"
 info "Config:  kv=$KV_NORM ctx=$CTX batch=$BATCH ub=$UB threads=$THREADS$(if [[ "$MODE" == "serve" ]]; then printf ' np=1'; fi)"
+if [[ "$MODE" == "serve" ]]; then
+  info "API:     http://$HOST:$PORT/v1 (OpenAI-compatible${ALIAS:+; model alias: $ALIAS})"
+fi
 info "Drafter: $DRAFT_BANNER"
 info "Env:     $ENV_DESC"
 info "------------------------------------------------------------------------"
