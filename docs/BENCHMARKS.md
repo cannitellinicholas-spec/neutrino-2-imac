@@ -8,7 +8,99 @@
 
 ---
 
-## 0. RDNA1 V10 Kernel & Coexistence Pass (Latest — Verified on `Vulkan0`)
+## 0. RDNA1 V10.1 Winner — `tb_few` `NV=4, SPLIT_FEW=1, BLOCK=2` (Latest, Verified on `Vulkan0`)
+
+In V10, `MUL_MAT_ID_TB` (`tb_few`, `NV=8, SPLIT=2, BLOCK=1`) consumed **`94.65 ms` of the `132.20 ms` target verify step (`71.6%`)**: `n=4, k=2304` took **`1,392.66 us`** (`6.95×` slower than `n=1` `200.39 us`) and `n=4, k=1152` took **`927.29 us`** (`8.51×` slower than `n=1` `108.91 us`), hitting an RDNA1 VGPR/LDS spill cliff inside the `NV=8` inner loop plus an extra `partial[]` reduction barrier. Zero CPU splits occurred (`GGML_SCHED_DEBUG=1`), and the draft head was only `0.66 ms`.
+
+**V10.1 locks in:**
+- `GGML_VK_TB_GROUP_FEW = 4` (`ggml-vulkan-common.h`)
+- `split_few = 1u`, `BLOCK = 2` for `pipeline_mul_mat_id_tb_few[i]` (`ggml-vulkan.cpp`)
+- `grouped = n_tokens > 1` (`ggml-vulkan.cpp`)
+- `GGML_OP_MUL_MAT_ID_TB` returns `0` in `ggml_vk_get_node_flops()` so pure `opt-9` (`25 → 400`) controls decode chunking cleanly
+- `for (int bs : {1, 4, 32, 512})` in `tests/test-backend-ops.cpp`
+
+### Controlled 6-Point `tb_few` Ablation (`n=4` Micro + Live `p2_math` / `p3_code`, `max_tokens=384`)
+
+| Candidate | `tb_few` Config | `SPEC_TYPE` | `n=4, k=2304` | `n=4, k=1152` | `p2_math` (`acc%`) | `p3_code` (`acc%`) |
+| --- | --- | --- | ---: | ---: | ---: | ---: |
+| V10 orig | `NV=8, SPLIT=2, BLK=1` | `ngram-mod,draft-dspark` | `1,392.66 us` (`243.95 G`) | `927.29 us` (`183.19 G`) | `24.15` (`79.88%`) | `21.52` (`66.41%`) |
+| V10 draft-only | `NV=8, SPLIT=2, BLK=1` | `draft-dspark` | `1,392.66 us` (`243.95 G`) | `927.29 us` (`183.19 G`) | `24.61` (`79.88%`) | `21.77` (`66.41%`) |
+| C1 | `NV=4, SPLIT=1, BLK=1` | `draft-dspark` | `899.76 us` (`377.59 G`) | `500.05 us` (`339.71 G`) | `32.00` (`80.90%`) | `26.62` (`61.14%`) |
+| C2 | `NV=4, SPLIT=2, BLK=1` | `draft-dspark` | `929.43 us` (`365.54 G`) | `624.23 us` (`272.13 G`) | `31.15` (`79.88%`) | `27.63` (`66.41%`) |
+| C3 | Ungrouped `NV=1` (`n<=4`) | `draft-dspark` | **`732.31 us`** (`463.93 G`) | **`378.07 us`** (`449.31 G`) | `31.79` (`81.45%`) | `26.73` (`63.13%`) |
+| C4 | C3 + pure `opt-9` | `draft-dspark` | `732.31 us` (`463.93 G`) | `378.07 us` (`449.31 G`) | `31.80` (`81.45%`) | `26.64` (`63.13%`) |
+| **V10.1 Winner** | **`NV=4, SPLIT=1, BLK=2` + pure `opt-9`** | **`draft-dspark`** | `853.85 us` (`397.89 G`) | `452.80 us` (`375.15 G`) | **`35.33`** (`80.90%`) | **`29.16`** (`61.14%`) |
+| C6 | `NV=4, SPLIT=1, BLK=4` + pure `opt-9` | `draft-dspark` | `1,019.87 us` (`333.12 G`) | `531.67 us` (`319.50 G`) | `34.26` (`80.90%`) | `28.01` (`61.14%`) |
+
+Real-text draft tokens share experts more often than random `test-backend-ops` IDs, which is why `NV=4, SPLIT=1, BLOCK=2` beat ungrouped `NV=1` live (`35.33` vs `31.80 tok/s` math, `29.16` vs `26.73 tok/s` code) even though `NV=1` was faster on random synthetic IDs; `BLOCK=4` dipped back from VGPR pressure, forming a clean convex curve.
+
+### V10.1 Full Verification Suite (`docs/receipts/v10-1-2026-12-27/`)
+
+- **Op Tests (`v10_1_tests.log`):** **`1,349/1,349` PASS (`0 warn, 0 fail, 0 invalid, 0 not_supported`)** — `MUL_MAT_ID_TB` `32/32`, `INKLING2_nf` `85/85`, `INKLING2_nf_eora` `4/4`, `TOPK_MOE` `694/694`, `TOP_K` `534/534`.
+- **Microbenchmarks (`v10_1_perf.log`, `Vulkan0`):**
+
+| Kernel & Shape | V10.1 Time | Throughput | Note |
+| --- | ---: | ---: | --- |
+| `MUL_MAT_ID_TB` `n=1, k=2304` | `201.13 us` | `422.29 GFLOPS` | decode |
+| `MUL_MAT_ID_TB` `n=1, k=1152` | `108.82 us` | `390.25 GFLOPS` | decode |
+| `MUL_MAT_ID_TB` `n=4, k=2304` | **`854.64 us`** | **`397.52 GFLOPS`** | **`1.63×` vs V10 `1,392.66 us`** |
+| `MUL_MAT_ID_TB` `n=4, k=1152` | **`450.99 us`** | **`376.65 GFLOPS`** | **`2.06×` vs V10 `927.29 us`** |
+| `MUL_MAT_ID_TB` `n=32, k=2304` | `8,974.18 us` | `302.86 GFLOPS` | draft/verify |
+| `MUL_MAT_ID_TB` `n=32, k=1152` | `4,586.94 us` | `296.27 GFLOPS` | draft/verify |
+| `MUL_MAT_ID_TB` `n=512, k=2304` | **`42,252.88 us`** | **`1.03 TFLOPS`** | prefill |
+| `MUL_MAT_ID_TB` `n=512, k=1152` | **`21,521.90 us`** | **`1.01 TFLOPS`** | prefill |
+| `INKLING2_nf` `m=3072, n=1, k=2304, b=4` | `24.40 us` | `580.24 GFLOPS` | decode |
+| `INKLING2_nf` `m=1024, n=1, k=2304, b=5` | `14.56 us` | `324.04 GFLOPS` | decode |
+| `INKLING2_nf` `m=2304, n=1, k=3072, b=4` | `26.41 us` | `536.02 GFLOPS` | decode |
+| `INKLING2_nf` `m=3072, n=4, k=2304, b=4` | **`44.91 us`** | **`1.26 TFLOPS`** | verify |
+| `INKLING2_nf` `m=1024, n=4, k=2304, b=5` | `31.89 us` | `591.87 GFLOPS` | verify |
+| `INKLING2_nf` `m=2304, n=4, k=3072, b=4` | `57.20 us` | `989.92 GFLOPS` | verify |
+| `INKLING2_nf` `m=3072, n=32, k=2304, b=4` | `500.35 us` | `905.34 GFLOPS` | draft/verify |
+| `INKLING2_nf` `m=1024, n=32, k=2304, b=5` | `413.39 us` | `365.26 GFLOPS` | draft/verify |
+| `INKLING2_nf` `m=2304, n=32, k=3072, b=4` | `682.19 us` | `664.01 GFLOPS` | draft/verify |
+| `INKLING2_nf` `m=3072, n=512, k=2304, b=4` | **`4,487.04 us`** | **`1.62 TFLOPS`** | prefill |
+| `INKLING2_nf` `m=1024, n=512, k=2304, b=5` | `1,607.85 us` | `1.50 TFLOPS` | prefill |
+| `INKLING2_nf` `m=2304, n=512, k=3072, b=4` | `4,730.34 us` | `1.53 TFLOPS` | prefill |
+
+### End-to-End Comparison: V9 → V10 → **V10.1** (`16K, q4_0/q4_0, ub=256, ub_d=64, -ctkd q4_0 -ctvd q4_0, GGML_VK_MAX_NODES_PER_SUBMIT=400`)
+
+V10.1 used an 8-token warmup request and `--spec-type draft-dspark` (`v10_1_d3_out.jsonl`, `v10_1_d0_out.jsonl`).
+
+**Drafted (`DRAFT=3`):**
+
+| Prompt (`prompt_n`) | V9 `pp` / `tg` (`acc%`) | V10 `pp` / `tg` (`acc%`) | **V10.1 `pp` / `tg` (`acc%`)** | V10.1 `tg` vs V9 / V10 | Parity / Needle |
+| --- | ---: | ---: | ---: | ---: | --- |
+| `p1_factual` (`68`) | `29.03` / `23.39` (`63.7%`) | `10.98`\* / `13.72`\* (`51.0%`) | `66.47` / **`28.61`** (`62.9%`) | **`+22.3%`** / warm | OK (`0/0` reallocs) |
+| `p2_math` (`88`) | `37.10` / `29.48` (`84.3%`) | `78.44` / `24.29` (`80.1%`) | `76.55` / **`34.68`** (`80.12%`) | **`+17.6%` / `+42.8%`** | Exact (`a=6,b=4,c=10,V=240`) |
+| `p3_code` (`92`) | `36.64` / `24.65` (`64.4%`) | `78.05` / `20.78` (`62.3%`) | `76.99` / **`29.95`** (`65.5%`) | **`+21.5%` / `+44.1%`** | Clean `rotl32` C++ |
+| `p4_multiturn` (`105`) | `41.54` / `24.26` (`64.9%`) | `82.83` / `19.62` (`62.4%`) | `82.08` / **`29.05`** (`62.35%`) | **`+19.7%` / `+48.1%`** | Exact (`QUARTZ-914`, `$940`) |
+| `p5_needle_2k_swa` (`2,219`) | `62.91` / `19.80` (`60.9%`) | `93.87` / `17.51` (`55.2%`) | **`96.22` / `24.58`** (`55.56%`) | **`+24.1%` / `+40.4%`** | **HIT** (`AMBER-FALCON-7319`) |
+| `p6_needle_8k_global` (`8,626`) | `56.50` / `11.16` (`40.2%`) | `91.23` / `10.87` (`31.5%`) | **`90.02` / `28.48`** (`76.54%`)† | **`+155.2%` / `+162.0%`**† | **HIT** (`COBALT-RIDGE-4826`) |
+| `p7_needle_16k_global` (`14,742`) | `50.93` / `9.25` (`34.5%`) | `80.94` / `11.18` (`33.8%`) | **`80.45` / `15.16`** (`40.74%`) | **`+63.9%` / `+35.6%`** | **HIT** (`VERDIGRIS-PIER-9054`) |
+
+*†`p6_needle_8k_global` achieved `76.54%` draft acceptance on V10.1 (vs `40.2%` V9 / `31.5%` V10), which substantially boosted `p6` decode speed alongside the `tb_few` kernel fix.*
+
+**Undrafted (`DRAFT=0`):**
+
+| Prompt | V9 `tg` | V10 `tg` | **V10.1 `pp` / `tg`** | V10.1 vs V9 |
+| --- | ---: | ---: | ---: | ---: |
+| `p1_factual` (`68` → `512`) | `20.86` | `22.64` | `65.60` / **`21.98`** | **`+5.4%`** |
+| `p2_math` (`88` → `370`) | `19.99` | `22.56` | `68.90` / **`21.77`** | **`+8.9%`** |
+| `p3_code` (`92` → `512`) | `20.57` | `22.82` | `69.52` / **`22.20`** | **`+7.9%`** |
+
+**V10.1 VRAM Watchdog & Stability (`v10_1_d3_vram.json`, 695 samples, `--hz 2 --logged-host-mib 210 --duration 0`):**
+- **`gate: "PASS"`, `reasons: []`, `warnings: []` — `G0..G8` ALL `PASS` (`G9: SKIP`)**
+- `baseline_inuse_mib`: `1,905.0 MiB` | `peak_inuse_mib`: `7,188.37 MiB` | **`delta_peak_inuse_mib`: `5,283.37 MiB`** (`<= 5,450 MiB`)
+- **`min_reclaimable_headroom_mib`: `984.75 MiB`** (`>= 256 MiB`) | `min_vram_free_mib`: `60.48 MiB`
+- `baseline_gart_mib`: `85.57 MiB` | `peak_gart_mib`: `275.36 MiB` | **`unexplained_gart_mib`: `0.0 MiB`** | **`unexplained_sysmem_mib`: `0.0 MiB`**
+- `eviction_wait_delta`: **`0`** | `texture/ioSurface/surfaceBufferPageOut`: **`0 / 0 / 0`** | `recovery_count_delta`: **`0`**
+- `unload_leak_mib`: `103.37 MiB` | `max_temp_c`: `104°C` | `max_power_w`: `89 W` | `max_gpu_util_pct`: `99%`
+- `graph reallocs`: **`0 / 0`** across all prompts (`v10_1_d3_srv.log`).
+- Zero new `.gpuRestart` reports (count remained **`11`**).
+
+---
+
+## 0.1 RDNA1 V10 Kernel & Coexistence Pass (Baseline Before V10.1 Fix)
 
 V10 switches rotated activation buffers (`mul_mat_id_tb_rot`, `mul_mat_id_tb`, `inkling2_nf`, `inkling2_nf_eora`) from int8 (`unpackSnorm4x8` per lane) to **F32 with biased `uint8` codebook + scalar-broadcast `FORCE_UNIFORM=1`**, fuses EoRA rank-32 directly into `inkling2_nf_eora`, adds 8-byte odd-row `TOP_K` `a_offset`/`d_offset` + `intBitsToFloat` fix (`534/534` PASS), and integrates **UsualKettle** dual-mode coexistence (`KettleGpuGateShm` 256 B producer + `KettleCoopShm` ABI v2 client, `1,221,248 B`).
 

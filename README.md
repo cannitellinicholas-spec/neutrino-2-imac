@@ -10,19 +10,16 @@ This repository is a fork of [`danslo/neutrino2-vulkan`](https://github.com/dans
 
 ## Highlights (2020 27" iMac · Radeon Pro 5500 XT 8 GB · Dual 5K + 1080p)
 
-- **Speed (`16K` context, `q4_0/q4_0`, `DRAFT=3`, `ub=256`, `ub_d=64`, `GGML_VK_MAX_NODES_PER_SUBMIT=400`):**
-  - **Math / reasoning:** **`29.48 tok/s`** (`84.3%` draft acceptance, **`+26.3%`** over Stage 2 baseline `23.35`, **`+60.7%`** over baseline undrafted `18.35`)
-  - **Factual:** **`23.39 tok/s`** (`+39.9%` over baseline `16.72`)
-  - **Code:** **`24.65 tok/s`** (`+27.3%` over baseline `19.37`)
-  - **Multi-turn:** **`24.26 tok/s`** (`+26.3%` over baseline `19.21`)
-  - **Undrafted (`DRAFT=0`):** **`19.99–20.86 tok/s`** (`+9–14%` over baseline `18.32–18.39`)
-  - **Prefill / long-context (`3/3` needle hits):** `2.2K` **`62.91` / `19.80 tok/s`** (`+33.5%` pp / `+31.6%` tg), `8.6K` **`56.50` / `11.16 tok/s`** (`+26.3%` pp / `+29.9%` tg), `14.7K` **`50.93` / `9.25 tok/s`** (`+20.1%` pp / `+10.5%` tg)
-  - **V10 RDNA1 kernel breakthroughs (verified on `Vulkan0`, `1,349/1,349` op tests PASS, `0` warnings):** `MUL_MAT_ID_TB` **`1.03 TFLOPS`** (`1.42×` vs V9 @ `n=512`, **`1.87×`** @ `n=32`, **`1.33×` / `199.71 us`** @ `n=1`), `INKLING2_nf` **`1.60 TFLOPS`** (`1.06–1.10×` vs V9 @ `n=512`, **`23.40 us` / `604.9 GFLOPS`** @ `n=1, b=4`), `TOP_K` **`534/534` PASS**, `TOPK_MOE` **`694/694` PASS**, `INKLING2_nf_eora` **`4/4` PASS**.
-  - **V10 end-to-end (`llama-server`, raw receipts in [`docs/receipts/v10-2026-12-26/`](docs/receipts/v10-2026-12-26/)):**
-    - **Undrafted (`DRAFT=0`):** **`22.64 / 22.56 / 22.82 tok/s`** (**`+8.5%` to `+12.9%`** vs V9 `20.86 / 19.99 / 20.57`).
-    - **Prefill (`DRAFT=3`):** **`+49%` to `+113%`** vs V9 (`p2` `78.44`, `p3` `78.05`, `p4` `82.83`, `p5_2k` `93.87`, `p6_8k` `91.23`, `p7_14.7k` **`80.94 tok/s`**).
-    - **14.7K decode (`p7`):** **`11.18 tok/s`** (**`+20.9%`** vs V9 `9.25`), `3/3` needles HIT, `0/0` graph reallocs, `1,401.9 MiB` min headroom, `0` evictions/page-outs/recoveries.
-    - **Short-prompt `DRAFT=3` regression (honest finding):** V10 `DRAFT=3` (`p2` `24.29`, `p3` `20.78`, `p4` `19.62`) trailed V9 (`29.48 / 24.65 / 24.26`) due to lower draft acceptance on the updated draft path — V9 remains the fastest verified short-prompt drafted baseline, while V10 leads on undrafted decode, all prefill lengths, and `14.7K` decode.
+- **Speed — V10.1 (`16K` context, `q4_0/q4_0`, `DRAFT=3`, `ub=256`, `ub_d=64`, `--spec-type draft-dspark`, `GGML_VK_MAX_NODES_PER_SUBMIT=400`, 8-tok warmup; raw receipts in [`docs/receipts/v10-1-2026-12-27/`](docs/receipts/v10-1-2026-12-27/)):**
+  - **Math / reasoning:** **`34.68 tok/s`** (`80.12%` draft acceptance, **`+17.6%`** vs V9 `29.48`, **`+42.8%`** vs V10 `24.29`, **`+48.5%`** vs Stage 2 `23.35`)
+  - **Code:** **`29.95 tok/s`** (`65.5%` acc, **`+21.5%`** vs V9 `24.65`, **`+44.1%`** vs V10 `20.78`)
+  - **Multi-turn:** **`29.05 tok/s`** (`62.35%` acc, **`+19.7%`** vs V9 `24.26`, **`+48.1%`** vs V10 `19.62`)
+  - **Factual:** **`28.61 tok/s`** (`62.9%` acc, **`+22.3%`** vs V9 `23.39`)
+  - **Undrafted (`DRAFT=0`):** **`21.77–22.20 tok/s`** (**`+5.4%` to `+8.9%`** vs V9 `19.99–20.86`)
+  - **Prefill / long-context (`3/3` needle hits):** `2.2K` **`96.22` / `24.58 tok/s`** (`+53.0%` pp / `+24.1%` tg vs V9), `8.6K` **`90.02` / `28.48 tok/s`** (`+59.3%` pp vs V9; *higher `76.54%` draft acceptance vs V9's `40.2%` contributed alongside the kernel fix*), `14.7K` **`80.45` / `15.16 tok/s`** (`+58.0%` pp / `+63.9%` tg vs V9)
+  - **V10.1 RDNA1 kernels (`Vulkan0`, `1,349/1,349` op tests PASS, `0` warn/fail/invalid):** `MUL_MAT_ID_TB` `n=4` (`tb_few NV=4, SPLIT_FEW=1, BLOCK=2`, pure `opt-9`) **`854.64 / 450.99 us`** (**`1.63× / 2.06×`** vs V10 `1,392.66 / 927.29 us`), `n=512` **`1.03 / 1.01 TFLOPS`**, `INKLING2_nf` `n=512` **`1.62 TFLOPS`** (`4,487.04 us`), `TOP_K` **`534/534`**, `TOPK_MOE` **`694/694`**, `INKLING2_nf_eora` **`4/4`**.
+  - **V10.1 VRAM watchdog (`v10_1_d3_vram.json`, 695 samples, `--logged-host-mib 210`):** **`G0..G8` ALL `PASS` (`0` warnings, `reasons: []`)**, `delta_peak_inuse_mib: 5,283.37 MiB`, **`min_reclaimable_headroom_mib: 984.75 MiB`**, `unexplained_gart_mib: 0.0`, `unexplained_sysmem_mib: 0.0`, `evictions/page-outs/recoveries: 0/0/0`, `0/0` graph reallocs, `0` new `.gpuRestart` reports (count stayed `11`).
+  - **Prior V10 milestone (receipts in [`docs/receipts/v10-2026-12-26/`](docs/receipts/v10-2026-12-26/)):** Switched activations to F32 + `FORCE_UNIFORM=1` (unlocking `1.03 TFLOPS` TB, `1.60 TFLOPS` NF, `+49–113%` prefill, and `22.56–22.82 tok/s` undrafted) but shipped `tb_few NV=8, SPLIT=2, BLOCK=1`, which caused a short-prompt `DRAFT=3` regression (`p2` `24.29`, `p3` `20.78`, `p4` `19.62`) — now completely fixed in **V10.1**.
   - **UsualKettle coexistence & `coop-boost`:** Pure-MIT `KettleGpuGateShm` (`/kettle_gpu_gate_v1`, live `producer_epochs=25186`) + `KettleCoopShm` ABI v2 (`557/557` hit rate, `2.01 us` verify p50, `0` torn reads). **`--kettle-coop-enforce` stays OFF by default:** live OFF vs ON showed `-3.6%` to `-15.7%` decode (`masks=208, pruned=351, bypass=0`) plus a `QUARTZ-914` → `QU-914` mutation from over-aggressive prose pruning.
 - **VRAM & zero-spillover proof:**
   - `49/49` compute layers + `16K` `q4_0/q4_0` KV + `222 MiB` Q4_0 draft head resident in VRAM; only `token_embd.weight` (`467.05 MiB`) is pinned to CPU (`-ot token_embd.weight=CPU`).
@@ -40,7 +37,7 @@ See [docs/BENCHMARKS.md](docs/BENCHMARKS.md) for full tables (Stage 1 → Stage 
 
 ## Does It Run on Vulkan?
 
-**Yes.** The winning default runtime (`Route A`) runs **Vulkan 1.3.357 over MoltenVK 1.4.2**, which translates our patched `llama.cpp` Vulkan compute SPIR-V shaders into Metal on macOS. Because the 5500 XT is **RDNA1 (`gfx1012`)** — lacking hardware `v_dot4_i32_i8` (DP4A) and executing 32-bit `v_mul_lo_u32` at quarter rate — our `patches/imac-rdna1-moltenvk.patch` replaces the hot trellis hash and dot paths with full-rate `uint16_t` (`v_mul_lo_u16`) + `unpackSnorm4x8(y)` + FP32 `dot()` (`v_fma_f32`), adds a hybrid `uvec2`/`f16vec4` LDS codebook (`V9`), `opt-8` `inkling2_nf` (`1.52 TFLOPS`), `split_few = min(split, 2)`, and `opt-9` growing submissions (`25 → 400`).
+**Yes.** The winning default runtime (`Route A`) runs **Vulkan 1.3.357 over MoltenVK 1.4.2**, which translates our patched `llama.cpp` Vulkan compute SPIR-V shaders into Metal on macOS. Because the 5500 XT is **RDNA1 (`gfx1012`)** — lacking hardware `v_dot4_i32_i8` (DP4A) and executing 32-bit `v_mul_lo_u32` at quarter rate — our `patches/imac-rdna1-moltenvk.patch` replaces the hot trellis hash and dot paths with full-rate `uint16_t` (`v_mul_lo_u16`) + FP32 `dot()` (`v_fma_f32`), adds **V10** F32 activations + biased `uint8` codebook + `FORCE_UNIFORM=1` scalar broadcasts (`1.03 TFLOPS` TB, `1.62 TFLOPS` NF), **V10.1** `tb_few` **`NV=4, SPLIT_FEW=1, BLOCK=2`** (eliminating the `NV=8` VGPR/LDS spill cliff and `partial[]` reduction barrier for **`34.68 tok/s` math / `29.95` code**), and `opt-9` growing submissions (`25 → 400`, keeping `MUL_MAT_ID_TB` out of `ggml_vk_get_node_flops()` so decode chunking stays pure).
 
 For full details on what is optimized for the 5500 XT, measured dead-ends to avoid, and what remains, read [docs/RDNA1-5500XT-ARCHITECTURE.md](docs/RDNA1-5500XT-ARCHITECTURE.md).
 
@@ -114,7 +111,7 @@ python3 tools/make_oracle_prompts.py
 
 | Path | Description |
 | --- | --- |
-| `patches/imac-rdna1-moltenvk.patch` | Complete MIT patch against `llama.cpp v1.1.1` (`1579b0254`): upstream `neutrino2` Stage 2 + `opt-10` Path A + RDNA1 `V9` hybrid trellis + `opt-8` `inkling2_nf` (`1.52 TFLOPS`) + `opt-9` growing submits + `split_few=2` + MoltenVK 1.4.2 + IOKit VRAM helper + `TOP_K` alignment guard |
+| `patches/imac-rdna1-moltenvk.patch` | Complete MIT patch against `llama.cpp v1.1.1` (`1579b0254`): upstream `neutrino2` Stage 2 + `opt-10` Path A + RDNA1 V10 (`F32` activations, biased `uint8` codebook, `FORCE_UNIFORM=1`, EoRA-in-NF) + **V10.1 `tb_few` (`NV=4, SPLIT_FEW=1, BLOCK=2`, pure `opt-9`)** + MoltenVK 1.4.2 + IOKit VRAM helper + `TOP_K` 8-byte alignment + UsualKettle gate/coop |
 | `patches/*.patch` | Original upstream `danslo/neutrino2-vulkan` patch series (Linux/RDNA3.5 reference) |
 | `scripts/build-imac-vulkan.sh` | Reproducible macOS Vulkan/MoltenVK build script |
 | `run-neutrino2-imac.sh` | Pre-flight-guarded launcher with IOKit VRAM check, drafter ON by default, and `--watchdog` |

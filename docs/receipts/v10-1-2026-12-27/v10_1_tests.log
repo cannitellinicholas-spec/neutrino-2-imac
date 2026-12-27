@@ -1,0 +1,16 @@
+=== STEP 2A: CORRECTNESS (1,349/1,349) ===
+--- TEST MUL_MAT_ID_TB ---
+  32/32 tests passed
+NEUTRINO2_SUMMARY backend=Vulkan0 matched=32 executed=32 ok=32 warn=0 fail=0 invalid=0 not_supported=0
+--- TEST INKLING2_nf ---
+  85/85 tests passed
+NEUTRINO2_SUMMARY backend=Vulkan0 matched=85 executed=85 ok=85 warn=0 fail=0 invalid=0 not_supported=0
+--- TEST INKLING2_nf_eora ---
+  4/4 tests passed
+NEUTRINO2_SUMMARY backend=Vulkan0 matched=4 executed=4 ok=4 warn=0 fail=0 invalid=0 not_supported=0
+--- TEST TOPK_MOE ---
+  694/694 tests passed
+NEUTRINO2_SUMMARY backend=Vulkan0 matched=694 executed=694 ok=694 warn=0 fail=0 invalid=0 not_supported=0
+--- TEST TOP_K ---
+  534/534 tests passed
+NEUTRINO2_SUMMARY backend=Vulkan0 matched=534 executed=534 ok=534 warn=0 fail=0 invalid=0 not_supported=0
