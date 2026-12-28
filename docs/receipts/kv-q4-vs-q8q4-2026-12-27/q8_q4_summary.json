@@ -1,0 +1,24 @@
+{
+  "oracle_p1_p4_geomean_tg_tps": 31.13,
+  "oracle_p5_2k_pp_tg": [
+    97.0931348065324,
+    22.73277898569454
+  ],
+  "oracle_p6_8k_pp_tg": [
+    90.28480071393864,
+    22.70046709262181
+  ],
+  "oracle_p7_16k_pp_tg": [
+    83.93896943409288,
+    17.90916347338646
+  ],
+  "oracle_needles_hit": 3,
+  "coding_passed": 6,
+  "coding_total": 10,
+  "coding_mean_tg_tps": 27.56,
+  "longctx_hits_content": 25,
+  "longctx_hits_any": 25,
+  "longctx_total_items": 25,
+  "longctx_exact_prompts": 6,
+  "longctx_total_prompts": 6
+}

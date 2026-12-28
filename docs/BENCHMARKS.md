@@ -100,6 +100,41 @@ V10.1 used an 8-token warmup request and `--spec-type draft-dspark` (`v10_1_d3_o
 
 ---
 
+### Q4/Q4 vs Q8/Q4 KV Cache Quality, Speed & VRAM A/B (`docs/receipts/kv-q4-vs-q8q4-2026-12-27/`)
+
+Full sequential A/B on clean Homebrew MoltenVK 1.4.2 (`16K`, `DRAFT=3`, `draft-dspark`, `ub=256`, `ub_d=64`, `-ctkd q4_0 -ctvd q4_0`, `GGML_VK_MAX_NODES_PER_SUBMIT=400`, `vram_watchdog.py --hz 2 --logged-host-mib 210`).
+
+**Perplexity (`llama-perplexity`, 316 KB technical spec corpus, disjoint from coding & recall prompts):**
+
+| Context (`--chunks`) | `f16/f16` (4K Anchor) | `q4_0/q4_0` | **`q8_0/q4_0`** | Delta (`q8/q4` vs `q4/q4`) |
+| --- | ---: | ---: | ---: | ---: |
+| `4K` (`--chunks 3`, 12,288 tok) | `2.6811 ± 0.07085` (`46.10 s/pass`) | `2.7012 ± 0.07162` (`46.49 s/pass`) | **`2.6798 ± 0.07078`** (`46.40 s/pass`) | **`-0.0214` (`-0.79%`)**, matches FP16 |
+| `16K` (`--chunks 2`, 32,768 tok) | N/A (>VRAM) | **`2.4283 ± 0.03643`** (`206.83 s/pass`) | `2.4309 ± 0.03655` (`204.15 s/pass`) | `+0.0026` (`+0.11%`, within `±0.036` SE) |
+
+**Live `llama-server` Quality, Throughput & Actual Peak VRAM (`G0..G8` Watchdog):**
+
+| Metric | **`q4_0/q4_0` (Default — Retained)** | `q8_0/q4_0` | Delta |
+| --- | ---: | ---: | --- |
+| Oracle `p1..p4` geomean `tg` (`tok/s`) | `30.45` (`p2` `34.84`, `p3` `29.93`, `p4` `28.85`, `p1` `28.59`) | **`31.13`** (`p2` `36.44`, `p3` `28.66`, `p4` `30.16`, `p1` `29.81`) | `+2.2%` |
+| `p5` 2.2K `pp` / `tg` | **`96.90` / `24.42`** (HIT) | `97.09` / `22.73` (HIT) | `tg -6.9%` |
+| `p6` 8.6K `pp` / `tg` | **`90.78` / `28.15`** (HIT) | `90.28` / `22.70` (HIT) | `tg -19.4%` (`acc` `67.7%` vs `76.5%`) |
+| `p7` 14.7K `pp` / `tg` | **`86.33` / `18.03`** (HIT) | `83.94` / `17.91` (HIT) | `tg -0.7%` |
+| Coding accuracy (10 Python unit tests, `max_tokens=2048`) | `5/10` (`29.67 tok/s` mean) | **`6/10`** (`27.56 tok/s` mean) | `+1` task / **`-7.1%` speed** |
+| Hard long-context recall (6 prompts: 6K/10K/14K multi-needle, 10K/14K multi-hop, 12K code bug) | **`25/25` items (`6/6` exact)** | **`25/25` items (`6/6` exact)** | **tie (100%)** |
+| Graph reallocs | **`0 / 0`** | **`0 / 0`** | tie |
+| **`delta_peak_inuse_mib`** (ceiling `5,450 MiB`) | **`5,285.36 MiB` (PASS)** | **`5,817.77 MiB` (FAIL `+367.8`)** | **`+532.4 MiB`** |
+| `min_reclaimable_headroom_mib` | **`1,040.96 MiB`** | `539.11 MiB` | `-501.9 MiB` |
+| `unexplained_gart_mib` / `sysmem_mib` (limit `128 MiB`) | **`32.46 MiB` (PASS)** | **`176.09 MiB` (FAIL)** | **`+143.6 MiB`** |
+| `unload_leak_mib` | **`23.13 MiB`** | `208.45 MiB` | `+185.3 MiB` |
+| Evictions / page-outs / recoveries | **`0 / 0 / 0`** | **`0 / 0 / 0`** | tie |
+| **Watchdog gate (`G0..G8`)** | **`PASS` (`0` warnings)** | **`FAIL` (`G1, G7, G8`)** | — |
+
+**Decision: Retain `q4_0/q4_0` as default.** `q8_0/q4_0` eliminated the tiny `0.75%` `4K` FP16→Q4/Q4 PPL gap and scored `+1` on 10 coding tasks (at `-7.1%` mean coding tok/s), but tied on `16K` PPL (`+0.11%`) and long-context recall (`25/25` vs `25/25`) while **failing** the VRAM ceiling (`G1: 5,817.77 MiB > 5,450 MiB`) and host GART/SysMem limits (`G7/G8: 176.09 MiB > 128 MiB`). Zero new `.gpuRestart` files occurred (count remained `11`).
+
+**Critical environment fix discovered during A/B:** `/usr/local/bin/start-neutrino2-imac` was previously prepending an older July 29 `libMoltenVK.dylib` from `nicholas-local-ai/opt/VulkanSDK/1.4.357.0/macOS/lib` to `DYLD_LIBRARY_PATH`, which triggered `4/32` `MUL_MAT_ID_TB` (`n=1`) NaNs and `42/85` `INKLING2_nf` failures (garbled repeated output). Fixed to use Homebrew's linked MoltenVK 1.4.2 directly (`32/32` TB, `85/85` NF).
+
+---
+
 ## 0.1 RDNA1 V10 Kernel & Coexistence Pass (Baseline Before V10.1 Fix)
 
 V10 switches rotated activation buffers (`mul_mat_id_tb_rot`, `mul_mat_id_tb`, `inkling2_nf`, `inkling2_nf_eora`) from int8 (`unpackSnorm4x8` per lane) to **F32 with biased `uint8` codebook + scalar-broadcast `FORCE_UNIFORM=1`**, fuses EoRA rank-32 directly into `inkling2_nf_eora`, adds 8-byte odd-row `TOP_K` `a_offset`/`d_offset` + `intBitsToFloat` fix (`534/534` PASS), and integrates **UsualKettle** dual-mode coexistence (`KettleGpuGateShm` 256 B producer + `KettleCoopShm` ABI v2 client, `1,221,248 B`).
