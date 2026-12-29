@@ -38,6 +38,21 @@
       "active_cpu_slots_at_start": 1
     },
     {
+      "cpu_model": "13th Gen Intel(R) Core(TM) i9-13900KF",
+      "compiler": "g++ (Ubuntu 15.3.0-4ubuntu1) 15.3.0",
+      "driver_sha256": "781c82d4eacce5b37863264117c70d84e0b1b5d1e4dcec0307b54b990ba97675",
+      "binary_sha256": "3bb73637b87a68b79935244278fe6a3e8711b710a21da88f6df5d15e5d3f8622",
+      "peak_cpu_c": 37.0,
+      "min_free_kib": 10088224,
+      "seconds": 28.707,
+      "name": "box-gate-1",
+      "log_sha256": "805c3e9e5727cb30898e43f76d0df6bcdeb148725697e8c86a3af60aad055252",
+      "cpu_id": 31,
+      "idle_before": 1.0,
+      "active_gpu_slots_at_start": 0,
+      "active_cpu_slots_at_start": 0
+    },
+    {
       "cpu_model": "Intel(R) Core(TM) i9-10900 CPU @ 2.80GHz",
       "compiler": "g++ (Ubuntu 15.3.0-4ubuntu1) 15.3.0",
       "driver_sha256": "781c82d4eacce5b37863264117c70d84e0b1b5d1e4dcec0307b54b990ba97675",

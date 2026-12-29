@@ -4,8 +4,17 @@ set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
-SRC_DIR="${LLAMA_CPP_SRC_DIR:-$ROOT/build/llama.cpp-src}"
-BUILD_DIR="${LLAMA_CPP_BUILD_DIR:-$ROOT/build/llama.cpp-vulkan}"
+# Keep the default and both comparison builds independent.
+suffix=""
+if [[ -n "${LLAMA_IMAC_ADDRESS+x}" ]]; then
+  case "$LLAMA_IMAC_ADDRESS" in
+    0) suffix="-baseline" ;;
+    1) suffix="-address" ;;
+    *) echo 'LLAMA_IMAC_ADDRESS must be 0, 1 or unset' >&2; exit 1 ;;
+  esac
+fi
+SRC_DIR="${LLAMA_CPP_SRC_DIR:-$ROOT/build/llama.cpp-src$suffix}"
+BUILD_DIR="${LLAMA_CPP_BUILD_DIR:-$ROOT/build/llama.cpp-vulkan$suffix}"
 JOBS="${JOBS:-1}"
 [[ "$JOBS" =~ ^[1-9][0-9]*$ ]] || { echo 'JOBS must be a positive integer' >&2; exit 1; }
 
@@ -20,7 +29,7 @@ fi
 if [[ -z "${VULKAN_SDK:-}" ]]; then
   echo "WARNING: VULKAN_SDK is not set. Ensure MoltenVK >= 1.4.2 headers/libs are discoverable by CMake." >&2
 fi
-python3 "$SCRIPT_DIR/prepare-imac.py" "$SRC_DIR"
+python3 "$SCRIPT_DIR/prepare-imac.py" "$SRC_DIR" --build-dir "$BUILD_DIR"
 
 GEN_ARGS=()
 if command -v ninja >/dev/null 2>&1; then
@@ -28,7 +37,7 @@ if command -v ninja >/dev/null 2>&1; then
 fi
 
 echo "=== Configuring CMake (Vulkan/MoltenVK ON, Metal OFF, Release) ==="
-cmake -S "$SRC_DIR" -B "$BUILD_DIR" "${GEN_ARGS[@]}" \
+cmake -S "$SRC_DIR" -B "$BUILD_DIR" ${GEN_ARGS[@]+"${GEN_ARGS[@]}"} \
   -DCMAKE_BUILD_TYPE=Release \
   -DGGML_VULKAN=ON \
   -DGGML_METAL=OFF \
@@ -41,4 +50,5 @@ cmake --build "$BUILD_DIR" \
 
 echo "=== Done ==="
 echo "Binaries: $BUILD_DIR/bin"
-echo "Next: ./run-neutrino2-imac.sh check-vram && ./run-neutrino2-imac.sh serve --watchdog"
+printf 'export NEUTRINO2_ROUTE_A_BIN=%q\n' "$BUILD_DIR/bin"
+echo "./run-neutrino2-imac.sh check-vram --route a"

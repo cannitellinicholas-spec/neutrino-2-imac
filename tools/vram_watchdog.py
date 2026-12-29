@@ -2,6 +2,7 @@
 """Live AMD Radeon Pro 5500 XT VRAM & GART spillover watchdog using ioreg plistlib."""
 import argparse
 import json
+import math
 import plistlib
 import signal
 import subprocess
@@ -47,7 +48,7 @@ G9_FAIL_MIB = 256.0
 
 
 def _is_number(val: Any) -> bool:
-    return isinstance(val, (int, float)) and not isinstance(val, bool)
+    return type(val) is int or (type(val) is float and math.isfinite(val))
 
 
 def _mib(byte_val: float) -> float:
@@ -221,11 +222,31 @@ def summarize(
     max_gart = max(int(s["gartUsedBytes"]) for s in valid)
     max_sys = max(int(s["inUseSysMemoryBytes"]) for s in valid)
 
-    evict_delta = int(tail["vramEvictionWaitTime"]) - int(base["vramEvictionWaitTime"])
-    tex_po_delta = int(tail["texturePageOutBytes"]) - int(base["texturePageOutBytes"])
-    iosurf_po_delta = int(tail["ioSurfacePageOutBytes"]) - int(base["ioSurfacePageOutBytes"])
-    surfbuf_po_delta = int(tail["surfaceBufferPageOutBytes"]) - int(base["surfaceBufferPageOutBytes"])
-    rec_delta = int(tail["recoveryCount"]) - int(base["recoveryCount"])
+    def counter_increase(key: str) -> int:
+        # Event counters can reset during a run. A later reset must never
+        # erase a previously observed page-out, stall or recovery.
+        values = [s[key] for s in valid]
+        if any(x < 0 or int(x) != x for x in values):
+            gates["G0"] = "FAIL"
+            reasons.append(f"G0: invalid counter {key}")
+            return 0
+        total = 0
+        reset = False
+        for previous, current in zip(values, values[1:]):
+            if current < previous:
+                reset = True
+                continue
+            total += int(current) - int(previous)
+        if reset:
+            gates["G0"] = "FAIL"
+            reasons.append(f"G0: counter reset {key}")
+        return total
+
+    evict_delta = counter_increase("vramEvictionWaitTime")
+    tex_po_delta = counter_increase("texturePageOutBytes")
+    iosurf_po_delta = counter_increase("ioSurfacePageOutBytes")
+    surfbuf_po_delta = counter_increase("surfaceBufferPageOutBytes")
+    rec_delta = counter_increase("recoveryCount")
 
     delta_peak_inuse_mib = _mib(peak_inuse - base_inuse_bytes)
     min_headroom_mib_obs = _mib(min_headroom)

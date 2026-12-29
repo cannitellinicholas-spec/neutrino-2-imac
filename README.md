@@ -1,6 +1,8 @@
-# Neutrino-2 iMac v12.0
+# Neutrino-2 iMac v12.5
 
-See the [v12.0 release notes](docs/RELEASE-v12.0.md) for the integrated runtime, opt-in kernels, [two-host Linux measurements](benchmarks/linux-vulkan/README.md) and verification limits. Run `./scripts/verify-offline.sh` before building. All full-model performance and display results below predate this version.
+The [v12.5 release](docs/RELEASE-v12.5.md) fixes sampler checkpoints, skips unused copies, and adds an optional three-layer mix to the [v12.0 integration](docs/RELEASE-v12.0.md). [Radeon](benchmarks/radeon-address/README.md) and [Linux](benchmarks/linux-address/README.md) address timings were mixed, so both builds remain available and the default retains the original addresses.
+
+Run `./scripts/verify-offline.sh` to replay the tests. See [the AGY review](docs/agy/README.md) for all 262 ideas and the [137 previously uncovered decisions](docs/agy/off-assignment.csv). The full-model and display measurements below predate v12.5. There is no verified new end-to-end generation rate for this tag.
 
 Run [Fermion Neutrino-2](https://www.fermionresearch.com/research/neutrino-2/) (`inkling2_loop`) **fully on an Intel iMac's AMD Radeon Pro 5500 XT 8 GB (RDNA1 / `gfx1012`)** — with **zero VRAM→RAM weight/KV spillover**, the **DFlash speculative drafter enabled by default (`DRAFT=3`)**, and **smooth 60 Hz output on both the internal 5K (`5120×2880`) and an external 1080p (`1920×1080`) display**.
 

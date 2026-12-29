@@ -1,6 +1,6 @@
 # iMac Radeon Pro 5500 XT 8 GB — Verified Benchmarks & Gate Receipts
 
-**Test system:** 2020 27" Intel iMac · **AMD Radeon Pro 5500 XT 8 GB** (Navi 14 / RDNA1 / `gfx1012`, PCI `0x1002:0x7340`, 22 CUs, `8,176 MiB` VRAM) · 96 GB system RAM · **Dual displays active:** internal Retina 5K (`5120×2880 @ 60 Hz`) + external `2460G5` (`1920×1080 @ 60 Hz`).
+**Test system:** 2020 27" Intel iMac · **AMD Radeon Pro 5500 XT 8 GB** (Navi 14 / RDNA1 / `gfx1012`, PCI `0x1002:0x7340`, 24 CUs, `8,176 MiB` VRAM) · 96 GB system RAM · **Dual displays active:** internal Retina 5K (`5120×2880 @ 60 Hz`) + external `2460G5` (`1920×1080 @ 60 Hz`).
 
 **Model artifacts (not included in repo):**
 - `neutrino-2-packed.gguf`: `4,976.9 MiB` total — `token_embd.weight` `467.05 MiB` (CPU-pinned via `-ot token_embd.weight=CPU`), GPU-resident weights **`4,509.85 MiB` (`4.40 GiB`)**.

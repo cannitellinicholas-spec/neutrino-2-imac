@@ -1,0 +1,62 @@
+{
+  "source_inputs": {
+    "benchmark.cpp": "9edb4d7e362494ee3cab155f9370b7314e12bc14bffc0207bfbafdca20488496",
+    "run.sh": "61a2fff0d41850ecdadd42173bd573ca172144f193c4f956c43776c144481d49",
+    "sources.json": "cfbf231513f1a80788b860908793e42e4a8b4520fab57bda0de1398fdbf8c8c2",
+    "prepare.py": "327de57342c5a97f1ce46b5a6b324b3f8d424e1ee5db4aed21b576d1dd8555e9"
+  },
+  "runs": {
+    "imac": {
+      "cpu_model": "Intel(R) Core(TM) i9-10910 CPU @ 3.60GHz",
+      "compiler": "Apple clang version 21.0.0 (clang-2100.1.1.101)",
+      "binary_sha256": "600a5e0cc1549afedd7a628e55a891d07c01c51d2400a0d8141698457726bc21",
+      "log_sha256": "b28d44a2d95364fdad15ba0aa055e116f0f34ec5e23e162f1ad8e3e82cf9a1bc"
+    },
+    "box": {
+      "cpu_model": "13th Gen Intel(R) Core(TM) i9-13900KF",
+      "compiler": "g++ (Ubuntu 15.3.0-4ubuntu1) 15.3.0",
+      "binary_sha256": "f42e685d0ea5d44c11b84cb24b6960fa3d112aec3fe7addeb423124ba7cf4c08",
+      "peak_cpu_c": 32.0,
+      "min_free_kib": 10091680,
+      "seconds": 2.977,
+      "log_sha256": "38d2bf13186be06135459fa49232834166fc25c423c89f149918c470024f6ee9",
+      "cpu_id": 31,
+      "idle_before": 1.0,
+      "busy_slots_before": 0,
+      "busy_slots_after": 0
+    },
+    "server": {
+      "cpu_model": "Intel(R) Core(TM) i9-10900 CPU @ 2.80GHz",
+      "compiler": "g++ (Ubuntu 15.3.0-4ubuntu1) 15.3.0",
+      "binary_sha256": "f42e685d0ea5d44c11b84cb24b6960fa3d112aec3fe7addeb423124ba7cf4c08",
+      "peak_cpu_c": 49.0,
+      "min_free_kib": 8063368,
+      "seconds": 3.159,
+      "log_sha256": "cab9284d6379807120c6ab7549ab0fa417f8f8754f7e0a80a4b18e05d00b21f7",
+      "cpu_id": 19,
+      "idle_before": 1.0,
+      "busy_slots_before": 0,
+      "busy_slots_after": 0
+    }
+  },
+  "generated": {
+    "benchmark.cpp": "9edb4d7e362494ee3cab155f9370b7314e12bc14bffc0207bfbafdca20488496",
+    "candidate.inc": "ec7fdb85262b3f93af84b455e41038199f202b20da34b01db3d8acf1975865b3",
+    "common.h": "2fe1bb4d75e2952c7db41d31b5c5a30dad2c41aa775284a8fa6b1310bf48cce3",
+    "extracted.inc": "1eaa9ed21ca79a9824b95776a49db63e62d1271eed10fc0e1f912399cf1f1d47",
+    "ggml-alloc.h": "d114067f9099c4a0e2bbc0625c676d4894d9cf0ea27168ee072c7de0e71bb51d",
+    "ggml-backend.h": "31879e16308b7894f2156d34d0fb4fbf62e919c11799ebe656e5f9b2d2415052",
+    "ggml-cpu.h": "316279e004cdeb8e6ef78599acb602bf79a8abdf897fed9fd1914808c1518c6e",
+    "ggml-opt.h": "3586de1bc8a934b5c72339e2b6937b0641e8f149b512231e666f67de0736eea2",
+    "ggml.h": "79b3c332db6cce5a7b8c0cf764c28a1fd6e4a54500c6372afcc7d2812e506ae7",
+    "gguf.h": "108cb431b4e2c04e1ff1f1f21a8588a019da7d1f24ceca610d0d1ff0e24769fa",
+    "llama-cpp.h": "26175c5711004432b5678d6b14ce711a79388ff96eeff46dab3c9f8a3694521d",
+    "llama-impl.h": "0ec91d06c40696ab53356e81a00096944b5298d692a029afea2a47da8aab5d3d",
+    "llama-sampler.h": "d39c6bfd6c966acde7bfaeb55f08c176b3d9078bc5e8e8de2eee504fc66c258b",
+    "llama.h": "c959c06ffe64453f92101420bcd152dae5874a7751232b84679bb637322580a0",
+    "original.inc": "0e0435e4d09d253cb272d27a1d5320a289d049c3936d02aa89d13402fe81dff3",
+    "reasoning-budget.h": "bef856179c9e76b779139e6fd712199aab2efd3e49facbe8ed6e8691dee69cd8",
+    "run.sh": "61a2fff0d41850ecdadd42173bd573ca172144f193c4f956c43776c144481d49",
+    "sampling.h": "63faa4ccb76fd466d3b5d86b14bc84a890bafa1f972fc46f66230eeb3384ce29"
+  }
+}

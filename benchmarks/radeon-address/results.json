@@ -1,0 +1,100 @@
+{
+  "chains_checked": 169,
+  "explicit_vulkan_capacity_bytes": {
+    "broadcast": 7784136,
+    "multi_packed": 2778440,
+    "packed": 2165576,
+    "padded": 2578548,
+    "permuted": 2578632,
+    "zero_stride": 8137584
+  },
+  "fp32_comparisons": 9490472,
+  "padding_and_guard_words_checked": 78517,
+  "rejected_controls": 2,
+  "timings": {
+    "broadcast": {
+      "baseline_median_ms": 2.1325,
+      "candidate_faster_blocks": 3,
+      "candidate_median_ms": 2.203,
+      "paired_delta_pct": [
+        17.399,
+        23.769,
+        29.641,
+        -5.126,
+        -27.244,
+        -26.114
+      ],
+      "paired_median_delta_pct": 6.137
+    },
+    "multi_packed": {
+      "baseline_median_ms": 0.9126,
+      "candidate_faster_blocks": 2,
+      "candidate_median_ms": 0.7995,
+      "paired_delta_pct": [
+        2.267,
+        33.869,
+        -32.139,
+        8.948,
+        8.053,
+        -14.357
+      ],
+      "paired_median_delta_pct": 5.16
+    },
+    "packed": {
+      "baseline_median_ms": 0.6736,
+      "candidate_faster_blocks": 4,
+      "candidate_median_ms": 0.6158,
+      "paired_delta_pct": [
+        -22.059,
+        -17.657,
+        21.888,
+        -4.258,
+        -7.149,
+        18.92
+      ],
+      "paired_median_delta_pct": -5.703
+    },
+    "padded": {
+      "baseline_median_ms": 1.372,
+      "candidate_faster_blocks": 4,
+      "candidate_median_ms": 1.2301,
+      "paired_delta_pct": [
+        -39.249,
+        -4.053,
+        44.747,
+        -16.063,
+        14.036,
+        -9.494
+      ],
+      "paired_median_delta_pct": -6.773
+    },
+    "permuted": {
+      "baseline_median_ms": 0.8669,
+      "candidate_faster_blocks": 3,
+      "candidate_median_ms": 0.872,
+      "paired_delta_pct": [
+        2.342,
+        -11.528,
+        -30.006,
+        -4.765,
+        10.171,
+        25.046
+      ],
+      "paired_median_delta_pct": -1.212
+    },
+    "zero_stride": {
+      "baseline_median_ms": 2.3318,
+      "candidate_faster_blocks": 3,
+      "candidate_median_ms": 2.2865,
+      "paired_delta_pct": [
+        18.824,
+        -6.03,
+        -20.526,
+        13.649,
+        9.723,
+        -6.262
+      ],
+      "paired_median_delta_pct": 1.846
+    }
+  }
+}

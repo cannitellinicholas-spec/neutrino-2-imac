@@ -1,0 +1,186 @@
+{
+  "box": {
+    "fp32_comparisons": 9490472,
+    "padding_and_guard_words_checked": 78517,
+    "chains_checked": 169,
+    "rejected_controls": 2,
+    "timings": {
+      "broadcast": {
+        "baseline_median_ms": 51.7427,
+        "candidate_median_ms": 51.8046,
+        "paired_delta_pct": [
+          0.242,
+          -11.625,
+          7.986,
+          0.139,
+          0.077,
+          2.615
+        ],
+        "paired_median_delta_pct": 0.19,
+        "candidate_faster_blocks": 1
+      },
+      "packed": {
+        "baseline_median_ms": 12.8718,
+        "candidate_median_ms": 12.9007,
+        "paired_delta_pct": [
+          0.081,
+          1.074,
+          0.329,
+          0.282,
+          0.276,
+          0.362
+        ],
+        "paired_median_delta_pct": 0.306,
+        "candidate_faster_blocks": 0
+      },
+      "padded": {
+        "baseline_median_ms": 38.5323,
+        "candidate_median_ms": 38.6408,
+        "paired_delta_pct": [
+          0.276,
+          0.275,
+          0.303,
+          0.284,
+          0.243,
+          0.165
+        ],
+        "paired_median_delta_pct": 0.276,
+        "candidate_faster_blocks": 0
+      },
+      "permuted": {
+        "baseline_median_ms": 20.9463,
+        "candidate_median_ms": 20.966,
+        "paired_delta_pct": [
+          -0.081,
+          0.003,
+          0.059,
+          0.212,
+          0.112,
+          0.119
+        ],
+        "paired_median_delta_pct": 0.085,
+        "candidate_faster_blocks": 1
+      },
+      "zero_stride": {
+        "baseline_median_ms": 74.4347,
+        "candidate_median_ms": 74.3643,
+        "paired_delta_pct": [
+          -0.102,
+          -0.122,
+          -0.058,
+          0.326,
+          -0.087,
+          -0.193
+        ],
+        "paired_median_delta_pct": -0.094,
+        "candidate_faster_blocks": 5
+      },
+      "multi_packed": {
+        "baseline_median_ms": 21.1311,
+        "candidate_median_ms": 21.1474,
+        "paired_delta_pct": [
+          -0.295,
+          0.064,
+          0.127,
+          0.061,
+          0.084,
+          0.129
+        ],
+        "paired_median_delta_pct": 0.074,
+        "candidate_faster_blocks": 1
+      }
+    }
+  },
+  "server": {
+    "fp32_comparisons": 9490472,
+    "padding_and_guard_words_checked": 78517,
+    "chains_checked": 169,
+    "rejected_controls": 2,
+    "timings": {
+      "broadcast": {
+        "baseline_median_ms": 19.6825,
+        "candidate_median_ms": 19.1225,
+        "paired_delta_pct": [
+          -2.244,
+          0.176,
+          -5.423,
+          -2.371,
+          -3.55,
+          -2.608
+        ],
+        "paired_median_delta_pct": -2.489,
+        "candidate_faster_blocks": 5
+      },
+      "packed": {
+        "baseline_median_ms": 5.3071,
+        "candidate_median_ms": 5.18,
+        "paired_delta_pct": [
+          -3.169,
+          -1.361,
+          -3.219,
+          -5.119,
+          -1.898,
+          -3.84
+        ],
+        "paired_median_delta_pct": -3.194,
+        "candidate_faster_blocks": 6
+      },
+      "padded": {
+        "baseline_median_ms": 15.7995,
+        "candidate_median_ms": 15.2504,
+        "paired_delta_pct": [
+          -3.511,
+          -3.136,
+          -4.84,
+          -5.556,
+          -3.309,
+          -2.981
+        ],
+        "paired_median_delta_pct": -3.41,
+        "candidate_faster_blocks": 6
+      },
+      "permuted": {
+        "baseline_median_ms": 10.515,
+        "candidate_median_ms": 10.5803,
+        "paired_delta_pct": [
+          2.121,
+          -0.402,
+          0.842,
+          -0.13,
+          0.152,
+          0.326
+        ],
+        "paired_median_delta_pct": 0.239,
+        "candidate_faster_blocks": 2
+      },
+      "zero_stride": {
+        "baseline_median_ms": 40.273,
+        "candidate_median_ms": 40.4817,
+        "paired_delta_pct": [
+          2.095,
+          -3.605,
+          4.097,
+          -1.004,
+          1.572,
+          -1.41
+        ],
+        "paired_median_delta_pct": 0.284,
+        "candidate_faster_blocks": 3
+      },
+      "multi_packed": {
+        "baseline_median_ms": 10.6605,
+        "candidate_median_ms": 10.623,
+        "paired_delta_pct": [
+          -0.546,
+          -0.096,
+          -0.507,
+          0.408,
+          0.287,
+          0.588
+        ],
+        "paired_median_delta_pct": 0.096,
+        "candidate_faster_blocks": 3
+      }
+    }
+  }
+}

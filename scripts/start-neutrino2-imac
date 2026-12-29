@@ -1,0 +1,474 @@
+#!/usr/bin/env bash
+# Persistent default launcher for Neutrino-2 (inkling2_loop) on 127.0.0.1:8104.
+# Bash 3.2 compatible. Strictly Homebrew MoltenVK 1.4.2; NO retired-model restore; NO --force.
+set -euo pipefail
+
+export PYTHON_BIN="${PYTHON_BIN:-/usr/bin/python3}"
+REPO_ROOT="$("$PYTHON_BIN" -c 'import os, sys; print(os.path.dirname(os.path.dirname(os.path.realpath(sys.argv[1]))))' "${BASH_SOURCE[0]}")"
+# Resolve this checkout's launcher, guards and current build even when invoked via a symlink.
+export NEUTRINO2_ROUTE_A_BIN="${NEUTRINO2_ROUTE_A_BIN:-$REPO_ROOT/build/llama.cpp-vulkan/bin}"
+export FERMION_MODEL_DIR="${FERMION_MODEL_DIR:-$HOME/.fermion/models}"
+LAUNCHER="${NEUTRINO2_LAUNCHER:-$REPO_ROOT/run-neutrino2-imac.sh}"
+GUARD_PY="${NEUTRINO2_GUARD_PY:-$REPO_ROOT/tools/imac_guard.py}"
+
+LABEL="${NEUTRINO2_LABEL:-ai.local.neutrino2-imac}"
+PLIST="${NEUTRINO2_PLIST:-$HOME/Library/LaunchAgents/$LABEL.plist}"
+GUI_DOMAIN="${NEUTRINO2_GUI_DOMAIN:-gui/$(id -u)}"
+HOST="127.0.0.1"
+PORT="${NEUTRINO2_PORT:-8104}"
+ALIAS="neutrino-2"
+PACKED="$FERMION_MODEL_DIR/neutrino-2-packed.gguf"
+DRAFT="$FERMION_MODEL_DIR/neutrino-2-draft.gguf"
+BASE_FLAGS=(--route a --kv q4_0/q4_0 --ctx 16384 --draft-n 3 --spec-type draft-dspark --draft-kv q4_0/q4_0)
+
+CURL_BIN="${NEUTRINO2_CURL_CMD:-curl}"
+LAUNCHCTL_BIN="${NEUTRINO2_LAUNCHCTL_CMD:-launchctl}"
+LSOF_BIN="${NEUTRINO2_LSOF_CMD:-lsof}"
+LOCK_DIR="${NEUTRINO2_LOCK_DIR:-${TMPDIR:-/tmp}/neutrino2-imac-start.lock}"
+READY_TIMEOUT="${NEUTRINO2_READY_TIMEOUT:-90}"
+MOUNT_WAIT_ITERS="${NEUTRINO2_MOUNT_WAIT_ITERS:-15}"
+MOUNT_WAIT_SLEEP="${NEUTRINO2_MOUNT_WAIT_SLEEP:-2}"
+POLL_SLEEP="${NEUTRINO2_POLL_SLEEP:-1}"
+ERR_LOG="${NEUTRINO2_ERR_LOG:-$HOME/Library/Logs/neutrino2.err.log}"
+
+ACTIVE_LOCK=""
+LAST_LIVE_FAIL_REASON="unknown"
+
+die() { printf 'ERROR: %s\n' "$*" >&2; exit 1; }
+
+release_lock() {
+  if [[ -n "$ACTIVE_LOCK" && -d "$ACTIVE_LOCK" ]]; then
+    local owner=""
+    if [[ -f "$ACTIVE_LOCK/pid" ]]; then
+      owner="$(cat "$ACTIVE_LOCK/pid" 2>/dev/null || true)"
+    fi
+    if [[ "$owner" == "$$" ]]; then
+      rm -f "$ACTIVE_LOCK/pid" && rmdir "$ACTIVE_LOCK" 2>/dev/null || true
+    fi
+  fi
+  ACTIVE_LOCK=""
+}
+
+trap release_lock EXIT
+
+acquire_lock() {
+  local ldir="$1"
+  if mkdir "$ldir" 2>/dev/null; then
+    printf '%s\n' "$$" > "$ldir/pid"
+    ACTIVE_LOCK="$ldir"
+    return 0
+  fi
+  local owner=""
+  if [[ -f "$ldir/pid" ]]; then
+    owner="$(cat "$ldir/pid" 2>/dev/null || true)"
+  fi
+  if [[ -n "$owner" && "$owner" =~ ^[0-9]+$ ]] && kill -0 "$owner" 2>/dev/null; then
+    printf 'ERROR: another start-neutrino2-imac instance (pid=%s) holds startup lock %s\n' "$owner" "$ldir" >&2
+    return 1
+  fi
+  # An empty lock may still be getting its PID. Never remove an arbitrary tree.
+  if [[ -L "$ldir" || ! "$owner" =~ ^[1-9][0-9]*$ ]]; then
+    printf 'ERROR: unverified startup lock %s\n' "$ldir" >&2
+    return 1
+  fi
+  rm "$ldir/pid" && rmdir "$ldir" || return 1
+  if mkdir "$ldir" 2>/dev/null; then
+    printf '%s\n' "$$" > "$ldir/pid"
+    ACTIVE_LOCK="$ldir"
+    return 0
+  fi
+  printf 'ERROR: startup lock contention on %s\n' "$ldir" >&2
+  return 1
+}
+
+# Always scrub inherited VulkanSDK / foreign MoltenVK variables before doing anything.
+[[ -x "$LAUNCHER" && -r "$GUARD_PY" ]] || die "missing launcher or guard in $REPO_ROOT"
+[[ "$PORT" =~ ^[1-9][0-9]{0,4}$ ]] && (( PORT <= 65535 )) || die "invalid port $PORT"
+scrubbed="$("$PYTHON_BIN" "$GUARD_PY" scrub-env --bin-dir "$NEUTRINO2_ROUTE_A_BIN")" || die "environment guard failed"
+eval "$scrubbed"
+
+run_guard_scan() {
+  local scan_json
+  if ! scan_json="$("$PYTHON_BIN" "$GUARD_PY" scan --allow-port "$PORT")"; then
+    printf 'ERROR: local process scan failed (fail-closed)\n' >&2
+    return 1
+  fi
+  "$PYTHON_BIN" - "$scan_json" <<'PY'
+import json, sys
+try:
+    data = json.loads(sys.argv[1])
+except Exception as exc:
+    sys.stderr.write(f"ERROR: invalid process scan JSON: {exc}\n")
+    sys.exit(1)
+if not data.get("ok"):
+    sys.stderr.write("ERROR: process scan returned not-ok\n")
+    sys.exit(1)
+khits = data.get("kettle_hits") or []
+if khits:
+    h = khits[0]
+    sys.stderr.write(
+        f"ERROR: Local UsualKettle / CPU llama process detected (pid={h.get('pid')} exe={h.get('exe')} reason={h.get('reason')}). "
+        "NEVER run UsualKettle and Neutrino-2 on the iMac simultaneously!\n"
+    )
+    sys.exit(1)
+chits = data.get("competing_llama_hits") or []
+if chits:
+    h = chits[0]
+    sys.stderr.write(
+        f"ERROR: competing local GPU llama-server detected (pid={h.get('pid')} port={h.get('port')})\n"
+    )
+    sys.exit(1)
+PY
+}
+
+# Fail-closed mutual-exclusion & competing GPU llama-server check at entry
+run_guard_scan || exit 1
+
+MODE="start"
+REQUIRE_IDLE=0
+ARGS=()
+SEEN_DDASH=0
+while [[ $# -gt 0 ]]; do
+  case "$1" in
+    --isolated-test|--port|--port=*|-p|-p=*|--alias|--alias=*|-a|-a=*)
+      die "refusing managed endpoint or safety override ($1)"
+      ;;
+  esac
+  if (( SEEN_DDASH == 1 )); then
+    case "$1" in
+      --force|--force-unsafe)
+        die "refusing unsafe VRAM override ($1)"
+        ;;
+      --host)
+        if [[ "${2:-}" != "127.0.0.1" ]]; then
+          die "refusing non-loopback --host override (${2:-<missing>}); Neutrino-2 is strictly loopback-only on 127.0.0.1"
+        fi
+        ARGS+=("$1" "$2")
+        shift 2
+        continue
+        ;;
+      --host=*)
+        if [[ "${1#*=}" != "127.0.0.1" ]]; then
+          die "refusing non-loopback --host override ($1); Neutrino-2 is strictly loopback-only on 127.0.0.1"
+        fi
+        ARGS+=("$1")
+        shift
+        continue
+        ;;
+    esac
+    ARGS+=("$1")
+    shift
+    continue
+  fi
+  case "$1" in
+    check-vram)
+      MODE="check-vram"
+      shift
+      ;;
+    --dry-run)
+      MODE="dry-run"
+      shift
+      ;;
+    --foreground)
+      MODE="foreground"
+      shift
+      ;;
+    --restore|restore)
+      MODE="restore"
+      shift
+      ;;
+    --require-idle)
+      REQUIRE_IDLE=1
+      shift
+      ;;
+    --force|--force-unsafe)
+      die "refusing unsafe VRAM override ($1)"
+      ;;
+    --takeover)
+      die "retired service takeover is removed; Neutrino-2 is the persistent default on 127.0.0.1:${PORT} — do not use --takeover"
+      ;;
+    --host)
+      if [[ "${2:-}" != "127.0.0.1" ]]; then
+        die "refusing non-loopback --host (${2:-<missing>}); Neutrino-2 is strictly loopback-only on 127.0.0.1"
+      fi
+      shift 2
+      ;;
+    --host=*)
+      if [[ "${1#*=}" != "127.0.0.1" ]]; then
+        die "refusing non-loopback --host ($1); Neutrino-2 is strictly loopback-only on 127.0.0.1"
+      fi
+      shift
+      ;;
+    --)
+      SEEN_DDASH=1
+      ARGS+=("$1")
+      shift
+      ;;
+    *)
+      ARGS+=("$1")
+      shift
+      ;;
+  esac
+done
+
+check_neutrino_live() {
+  local want_idle="${1:-0}"
+  local health_json models_json slots_json slots_out
+  LAST_LIVE_FAIL_REASON="health_unreachable"
+
+  if ! health_json="$("$CURL_BIN" -sfS --max-time 2 "http://${HOST}:${PORT}/health" 2>/dev/null)"; then
+    LAST_LIVE_FAIL_REASON="health_unreachable"
+    return 1
+  fi
+  if [[ -z "$health_json" ]] || ! printf '%s' "$health_json" | "$PYTHON_BIN" "$GUARD_PY" check-health >/dev/null 2>&1; then
+    LAST_LIVE_FAIL_REASON="health_invalid"
+    return 1
+  fi
+
+  if ! models_json="$("$CURL_BIN" -sfS --max-time 2 "http://${HOST}:${PORT}/v1/models" 2>/dev/null)"; then
+    LAST_LIVE_FAIL_REASON="models_unreachable"
+    return 1
+  fi
+  if ! printf '%s' "$models_json" | "$PYTHON_BIN" "$GUARD_PY" check-models --alias "$ALIAS" >/dev/null 2>&1; then
+    LAST_LIVE_FAIL_REASON="wrong_model"
+    return 1
+  fi
+
+  if ! slots_json="$("$CURL_BIN" -sfS --max-time 2 "http://${HOST}:${PORT}/slots" 2>/dev/null)"; then
+    LAST_LIVE_FAIL_REASON="slots_unreachable"
+    return 1
+  fi
+  local slot_flags=(--expected-count 1)
+  if [[ "$want_idle" -ne 1 ]]; then
+    slot_flags+=(--allow-occupied)
+  fi
+  local s_rc=0
+  slots_out="$(printf '%s' "$slots_json" | "$PYTHON_BIN" "$GUARD_PY" check-slots "${slot_flags[@]}" 2>/dev/null)" || s_rc=$?
+  if [[ "$s_rc" -ne 0 ]]; then
+    if [[ "$slots_out" == *'"state": "occupied"'* || "$slots_out" == *'"state":"occupied"'* ]]; then
+      LAST_LIVE_FAIL_REASON="slots_occupied"
+    else
+      LAST_LIVE_FAIL_REASON="slots_invalid"
+    fi
+    return 1
+  fi
+
+  LAST_LIVE_FAIL_REASON="ok"
+  return 0
+}
+
+# Returns 0 if port is free, 1 if occupied, 2 if lsof itself errored (fail-closed)
+probe_port_state() {
+  local out err_file err rc=0
+  err_file="$(mktemp "${TMPDIR:-/tmp}/n2_lsof_err.XXXXXX")"
+  out="$("$LSOF_BIN" -nP -iTCP:"$PORT" -sTCP:LISTEN 2>"$err_file")" || rc=$?
+  err="$(cat "$err_file" 2>/dev/null || true)"
+  rm -f "$err_file" 2>/dev/null || true
+
+  if [[ "$rc" -ge 2 ]] || [[ "$rc" -ne 0 && -n "$err" ]]; then
+    printf 'ERROR: port inspection via lsof failed (rc=%s): %s\n' "$rc" "$err" >&2
+    return 2
+  fi
+  if printf '%s\n' "$out" | awk 'NR>1 && NF>0 {found=1} END{exit !found}'; then
+    return 1
+  fi
+  return 0
+}
+
+check_launchagent_crashed() {
+  # Returns 0 and prints exit code if launchctl list reports '-' PID with non-zero exit for LABEL
+  local lc_out
+  lc_out="$("$LAUNCHCTL_BIN" list 2>/dev/null || true)"
+  [[ -n "$lc_out" ]] || return 1
+  "$PYTHON_BIN" - "$LABEL" "$lc_out" <<'PY'
+import sys
+label, raw = sys.argv[1], sys.argv[2]
+for line in raw.splitlines():
+    parts = line.split("\t")
+    if len(parts) == 3 and parts[2] == label:
+        pid_s, exit_s = parts[0].strip(), parts[1].strip()
+        if pid_s == "-" and exit_s.lstrip("-").isdigit() and int(exit_s) != 0:
+            print(exit_s)
+            sys.exit(0)
+sys.exit(1)
+PY
+}
+
+wait_for_live_launchagent() {
+  local want_idle="${1:-0}"
+  local crash_streak=0
+  local crash_rc=""
+  local i
+  for i in $(seq 1 "$READY_TIMEOUT"); do
+    if check_neutrino_live "$want_idle"; then
+      return 0
+    fi
+    if [[ "$LAST_LIVE_FAIL_REASON" == "health_unreachable" ]]; then
+      if crash_rc="$(check_launchagent_crashed)"; then
+        crash_streak=$((crash_streak + 1))
+        if [[ "$crash_streak" -ge 2 ]]; then
+          LAST_LIVE_FAIL_REASON="startup_failed(exit=${crash_rc})"
+          return 1
+        fi
+      else
+        crash_streak=0
+      fi
+    else
+      crash_streak=0
+    fi
+    sleep "$POLL_SLEEP"
+  done
+  return 1
+}
+
+if [[ "$MODE" == "check-vram" ]]; then
+  exec "$LAUNCHER" check-vram "${BASE_FLAGS[@]}" ${ARGS[@]+"${ARGS[@]}"}
+fi
+
+if [[ "$MODE" == "dry-run" ]]; then
+  exec "$LAUNCHER" serve --host "$HOST" --port "$PORT" --alias "$ALIAS" "${BASE_FLAGS[@]}" --dry-run ${ARGS[@]+"${ARGS[@]}"}
+fi
+
+if [[ "$MODE" == "foreground" ]]; then
+  # Wait up to MOUNT_WAIT_ITERS x MOUNT_WAIT_SLEEP for a model volume to mount at login
+  found=0
+  for i in $(seq 1 "$MOUNT_WAIT_ITERS"); do
+    if [[ -f "$PACKED" && -f "$DRAFT" ]]; then
+      found=1
+      break
+    fi
+    sleep "$MOUNT_WAIT_SLEEP"
+  done
+  if [[ "$found" -ne 1 ]]; then
+    die "Neutrino-2 GGUF artifacts not ready in $FERMION_MODEL_DIR (packed/draft missing after ${MOUNT_WAIT_ITERS} checks, interval=${MOUNT_WAIT_SLEEP}s)"
+  fi
+
+  # Acquire foreground preflight lock and re-verify guards AFTER volume wait (closes stale-scan gap)
+  acquire_lock "${LOCK_DIR}.fg" || exit 1
+  run_guard_scan || exit 1
+
+  p_state=0
+  probe_port_state || p_state=$?
+  if [[ "$p_state" -eq 1 ]]; then
+    die "port ${HOST}:${PORT} is already in use"
+  elif [[ "$p_state" -eq 2 ]]; then
+    die "unable to confirm port ${HOST}:${PORT} availability (fail-closed)"
+  fi
+
+  release_lock
+  exec "$LAUNCHER" serve --host "$HOST" --port "$PORT" --alias "$ALIAS" "${BASE_FLAGS[@]}" ${ARGS[@]+"${ARGS[@]}"}
+fi
+
+if [[ "$MODE" == "restore" ]]; then
+  restore_fail() {
+    local status="$1" msg="$2"
+    printf 'ERROR: %s\n' "$msg" >&2
+    printf 'INFO: restore_summary restore_attempted=1 restore_verified=0 restore_status=%s\n' "$status" >&2
+    exit 75
+  }
+
+  if ! acquire_lock "$LOCK_DIR"; then
+    printf 'INFO: restore_summary restore_attempted=0 restore_verified=0 restore_status=lock_contention\n' >&2
+    exit 75
+  fi
+
+  if check_neutrino_live "$REQUIRE_IDLE"; then
+    printf '[OK] Neutrino-2 already live on http://%s:%s (%s)\n' "$HOST" "$PORT" "$LABEL"
+    printf 'INFO: restore_summary restore_attempted=0 restore_verified=1 restore_status=already_live\n' >&2
+    exit 0
+  fi
+
+  if [[ ! -f "$PLIST" ]]; then
+    restore_fail "missing_plist" "Cannot restore ${LABEL} — plist missing at ${PLIST}"
+  fi
+
+  p_state=0
+  probe_port_state || p_state=$?
+  if [[ "$p_state" -eq 1 ]]; then
+    restore_fail "port_occupied(${LAST_LIVE_FAIL_REASON})" "port ${HOST}:${PORT} is occupied (last_check=${LAST_LIVE_FAIL_REASON}); refusing to restore"
+  elif [[ "$p_state" -eq 2 ]]; then
+    restore_fail "port_probe_failed" "lsof port check failed (fail-closed)"
+  fi
+
+  if ! "$LAUNCHER" check-vram "${BASE_FLAGS[@]}" ${ARGS[@]+"${ARGS[@]}"}; then
+    restore_fail "vram_preflight_failed" "pre-flight VRAM check failed before restoring ${LABEL}"
+  fi
+
+  "$LAUNCHCTL_BIN" enable "$GUI_DOMAIN/$LABEL" >/dev/null 2>&1 || true
+  if "$LAUNCHCTL_BIN" print "$GUI_DOMAIN/$LABEL" >/dev/null 2>&1; then
+    ks_rc=0
+    "$LAUNCHCTL_BIN" kickstart "$GUI_DOMAIN/$LABEL" >/dev/null 2>&1 || ks_rc=$?
+    if [[ "$ks_rc" -ne 0 ]]; then
+      restore_fail "kickstart_failed(rc=${ks_rc})" "launchctl kickstart failed (rc=${ks_rc}) for ${LABEL}"
+    fi
+  else
+    bs_rc=0
+    "$LAUNCHCTL_BIN" bootstrap "$GUI_DOMAIN" "$PLIST" >/dev/null 2>&1 || bs_rc=$?
+    if [[ "$bs_rc" -ne 0 ]]; then
+      restore_fail "bootstrap_failed(rc=${bs_rc})" "launchctl bootstrap failed (rc=${bs_rc}) for ${LABEL}"
+    fi
+  fi
+
+  if wait_for_live_launchagent "$REQUIRE_IDLE"; then
+    printf '[OK] Restored and verified Neutrino-2 on http://%s:%s (%s)\n' "$HOST" "$PORT" "$LABEL"
+    printf 'INFO: restore_summary restore_attempted=1 restore_verified=1 restore_status=verified\n' >&2
+    exit 0
+  fi
+
+  if [[ "$LAST_LIVE_FAIL_REASON" == startup_failed* ]]; then
+    restore_fail "$LAST_LIVE_FAIL_REASON" "LaunchAgent ${LABEL} failed during startup (${LAST_LIVE_FAIL_REASON})"
+  fi
+  restore_fail "readiness_timeout(${LAST_LIVE_FAIL_REASON})" "timed out waiting for ${LABEL} readiness (${LAST_LIVE_FAIL_REASON}; check ${ERR_LOG})"
+fi
+
+# Default interactive mode: serialized idempotent start via LaunchAgent
+acquire_lock "$LOCK_DIR" || exit 1
+
+if check_neutrino_live "$REQUIRE_IDLE"; then
+  printf '[OK] Neutrino-2 already running on http://%s:%s (%s)\n' "$HOST" "$PORT" "$LABEL"
+  exit 0
+fi
+
+p_state=0
+probe_port_state || p_state=$?
+if [[ "$p_state" -eq 1 ]]; then
+  die "port ${HOST}:${PORT} is occupied by a non-ready or non-Neutrino-2 listener (${LAST_LIVE_FAIL_REASON}); refusing to start"
+elif [[ "$p_state" -eq 2 ]]; then
+  die "unable to confirm port ${HOST}:${PORT} availability (fail-closed)"
+fi
+
+# Enforce pre-flight VRAM check before enabling/bootstrapping
+"$LAUNCHER" check-vram "${BASE_FLAGS[@]}" ${ARGS[@]+"${ARGS[@]}"}
+
+if [[ -f "$PLIST" && ${#ARGS[@]} -eq 0 ]]; then
+  "$LAUNCHCTL_BIN" enable "$GUI_DOMAIN/$LABEL" >/dev/null 2>&1 || true
+  if "$LAUNCHCTL_BIN" print "$GUI_DOMAIN/$LABEL" >/dev/null 2>&1; then
+    ks_rc=0
+    "$LAUNCHCTL_BIN" kickstart "$GUI_DOMAIN/$LABEL" || ks_rc=$?
+    if [[ "$ks_rc" -ne 0 ]]; then
+      die "launchctl kickstart failed (rc=${ks_rc}) for ${LABEL}"
+    fi
+  else
+    bs_rc=0
+    "$LAUNCHCTL_BIN" bootstrap "$GUI_DOMAIN" "$PLIST" || bs_rc=$?
+    if [[ "$bs_rc" -ne 0 ]]; then
+      die "launchctl bootstrap failed (rc=${bs_rc}) for ${LABEL}"
+    fi
+  fi
+  if wait_for_live_launchagent "$REQUIRE_IDLE"; then
+    printf '[OK] Neutrino-2 is LIVE on http://%s:%s (%s)\n' "$HOST" "$PORT" "$LABEL"
+    exit 0
+  fi
+  if [[ "$LAST_LIVE_FAIL_REASON" == startup_failed* ]]; then
+    die "LaunchAgent ${LABEL} crashed during startup (${LAST_LIVE_FAIL_REASON}; check ${ERR_LOG})"
+  fi
+  die "timed out waiting ${READY_TIMEOUT}s for Neutrino-2 on http://${HOST}:${PORT} (last_check=${LAST_LIVE_FAIL_REASON}; check ${ERR_LOG})"
+fi
+
+# Direct launch fallback (custom ARGS or no managed plist): refuse collision with loaded KeepAlive LaunchAgent
+if "$LAUNCHCTL_BIN" print "$GUI_DOMAIN/$LABEL" >/dev/null 2>&1; then
+  die "managed LaunchAgent ${LABEL} is loaded (KeepAlive=true); refusing direct override launch on 127.0.0.1:${PORT} to avoid dual-spawn race"
+fi
+
+release_lock
+exec "$LAUNCHER" serve --host "$HOST" --port "$PORT" --alias "$ALIAS" "${BASE_FLAGS[@]}" ${ARGS[@]+"${ARGS[@]}"}

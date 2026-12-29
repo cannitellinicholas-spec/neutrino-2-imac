@@ -1,0 +1,410 @@
+--- a/src/models/inkling2-loop.cpp
++++ b/src/models/inkling2-loop.cpp
+@@ -1,4 +1,7 @@
+ #include "models.h"
++#include "ggml-backend.h"
++
++#include <cstdlib>
+ 
+ int llama_model_inkling2_loop::layer_phys(int il) const {
+     return il < n_phys ? il : core_start + (il - n_phys) % (core_end - core_start);
+@@ -89,6 +92,40 @@
+         cur = build_layer(il, il, cur, blocks);
+     }
+ 
++    // Opt in before constructing the context. Validate the entire static query set first.
++    const bool want_mix3 = [&]() {
++        const char * opt = std::getenv("LLAMA_INKLING2_MIX3");
++        if (!opt || opt[0] != '1' || opt[1] != '\0' || n_embd != 2304 || n_tokens < 1 || n_tokens > 32 ||
++                m.varying || m.n_phys != 24 || n_layer != 48 || start != 6 || end != 18 ||
++                m.n_passes != 3 || hparams.attn_res_block_size != 6 || m.loop_layers.size() != 12) {
++            return false;
++        }
++        ggml_backend_buffer_type_t query_buft = nullptr;
++        for (size_t i = 0; i < m.loop_layers.size(); ++i) {
++            const ggml_tensor * q = m.loop_layers[i].msg_query;
++            if (!q || q->type != GGML_TYPE_F32 || q->ne[0] != n_embd || q->ne[1] != LOOP_CTRL_COUNT ||
++                    q->ne[2] != 1 || q->ne[3] != 1 || !ggml_is_contiguous(q)) {
++                return false;
++            }
++            // Different weight allocations may use the same backend buffer type.
++            auto buft = q->buffer ? ggml_backend_buffer_get_type(q->buffer) : nullptr;
++            if (i > 0 && buft != query_buft) {
++                return false;
++            }
++            query_buft = buft;
++            for (size_t j = 0; j < i; ++j) {
++                if (q == m.loop_layers[j].msg_query) {
++                    return false;
++                }
++            }
++        }
++        return true;
++    }();
++    const auto valid_state = [&](const ggml_tensor * x) {
++        return x && x->type == GGML_TYPE_F32 && x->ne[0] == n_embd &&
++               ggml_nelements(x) == n_embd*n_tokens && ggml_is_contiguous(x);
++    };
++
+     // every pass starts from the prelude output
+     auto * prelude = cur;
+     const auto prelude_blocks = blocks;
+@@ -102,6 +139,10 @@
+             cur = prelude;
+             blocks = prelude_blocks;
+         }
++        // A tile never crosses a pass boundary. K=2 is exactly bank[0], bank_out in this order.
++        const bool batched = want_mix3 && pass > 0 && bank.size() == 1 &&
++                valid_state(bank[0]) && valid_state(bank_out) && bank[0] != bank_out;
++        ggml_tensor * tile = nullptr;
+         for (int ip = start; ip < end; ++ip) {
+             const int il = pass == 0 ? ip : m.n_phys + (pass - 1)*(end - start) + (ip - start);
+             // a pass starts from the prelude output again, a draft head wants what the pass before made of it
+@@ -111,7 +152,15 @@
+                 continue;
+             }
+             const auto & loop = m.loop_layers[ip - start];
+-            cur = build_layer(il, ip, cur, blocks, mix(bank, bank_out, loop.msg_query), &loop);
++            if (batched) {
++                const int local = (ip - start) % 3;
++                if (local == 0) {
++                    tile = mix3(bank[0], bank_out, &m.loop_layers[ip - start]);
++                }
++                cur = build_layer(il, ip, cur, blocks, tile, &loop, local*LOOP_CTRL_COUNT);
++            } else {
++                cur = build_layer(il, ip, cur, blocks, mix(bank, bank_out, loop.msg_query), &loop);
++            }
+         }
+     }
+ 
+--- a/src/models/inkling2.cpp
++++ b/src/models/inkling2.cpp
+@@ -294,6 +294,17 @@
+ 
+     ggml_tensor * res = inkling2_op(ctx0, "ggml_inkling2_mix", args, n_embd, n_tokens, query->ne[1], 1e-6f, GGML_TYPE_F32, with_norm ? hparams.f_norm_rms_eps : 0.0f); // [n_embd, n_tokens, n_queries]
+     return norm && !with_norm ? build_norm(res, norm, nullptr, LLM_NORM_RMS, -1) : res;
++}
++
++// Three independent four-query messages for one ordered pair of previous-pass states.
++// Keep the original query matrices as graph edges. No runtime packing or concatenation.
++ggml_tensor * llama_model_inkling2::graph::mix3(ggml_tensor * first, ggml_tensor * last, const loop_layer * tile) {
++    static_assert(LOOP_CTRL_COUNT == 4 && GGML_MAX_SRC > 5, "mix3 layout");
++    return inkling2_op(ctx0, "ggml_inkling2_mix3",
++            {tile[0].msg_query, tile[1].msg_query, tile[2].msg_query,
++             ggml_reshape_2d(ctx0, first, n_embd, n_tokens),
++             ggml_reshape_2d(ctx0, last,  n_embd, n_tokens)},
++            n_embd, n_tokens, 3*LOOP_CTRL_COUNT, 1e-6f);
+ }
+ 
+ // multiply with a matrix of 3 to 5-bit codes, or an ordinary one
+@@ -484,7 +495,7 @@
+ }
+ 
+ ggml_tensor * llama_model_inkling2::graph::build_layer(int il, int ip, ggml_tensor * cur, std::vector<ggml_tensor *> & blocks,
+-        ggml_tensor * messages, const loop_layer * loop) {
++        ggml_tensor * messages, const loop_layer * loop, int first_ctrl) {
+     GGML_ASSERT(!messages == !loop);
+ 
+     const auto & layer = model.layers[il];
+@@ -497,7 +508,8 @@
+ 
+     // the message of controller ctrl, [n_embd, n_tokens]
+     auto message = [&](int ctrl) {
+-        return ggml_view_2d(ctx0, messages, n_embd, n_tokens, messages->nb[1], ctrl*messages->nb[2]);
++        GGML_ASSERT(first_ctrl >= 0 && first_ctrl + LOOP_CTRL_COUNT <= messages->ne[2]);
++        return ggml_view_2d(ctx0, messages, n_embd, n_tokens, messages->nb[1], (first_ctrl + ctrl)*messages->nb[2]);
+     };
+ 
+     ggml_tensor * state   = recr->mctx->get_r_l(il);
+--- a/src/models/models.h
++++ b/src/models/models.h
+@@ -2740,9 +2740,10 @@
+ 
+         // the inputs and the token embeddings
+         ggml_tensor * build_inputs();
+-        // cache slot il of physical layer ip; messages [LOOP_CTRL_COUNT, n_embd, n_tokens] are mixed into its inputs
++        ggml_tensor * mix3(ggml_tensor * first, ggml_tensor * last, const loop_layer * tile);
++        // Messages are contiguous [n_embd, n_tokens, 4 or 12]. first_ctrl selects the current four planes.
+         ggml_tensor * build_layer(int il, int ip, ggml_tensor * cur, std::vector<ggml_tensor *> & blocks,
+-                ggml_tensor * messages = nullptr, const loop_layer * loop = nullptr);
++                ggml_tensor * messages = nullptr, const loop_layer * loop = nullptr, int first_ctrl = 0);
+         void build_output(ggml_tensor * cur, const std::vector<ggml_tensor *> & blocks);
+ 
+         llm_graph_input_mem_hybrid_iswa_rel * inp  = nullptr;
+--- a/ggml/src/ggml-cpu/ops.cpp
++++ b/ggml/src/ggml-cpu/ops.cpp
+@@ -12434,6 +12434,53 @@
+     }
+ }
+ 
++// Cross-pass mix only. src[0..2] hold four queries each, src[3..4] the ordered states.
++static void ggml_compute_forward_inkling2_mix3(
++        const ggml_compute_params * params,
++        ggml_tensor * dst) {
++    const int64_t n   = dst->ne[0];
++    const int64_t n_t = dst->ne[1];
++    const float eps   = ggml_get_op_params_f32(dst, GGML_INTERNAL_OP_PARAMS);
++    GGML_ASSERT(n == 2304 && n_t >= 1 && n_t <= 32 && dst->ne[2] == 12 && dst->ne[3] == 1 &&
++                dst->type == GGML_TYPE_F32 && ggml_is_contiguous(dst) && !dst->src[5] &&
++                eps == 1e-6f && ggml_get_op_params_f32(dst, GGML_INTERNAL_OP_PARAMS + 1) == 0.0f);
++    for (int i = 0; i < 5; ++i) {
++        const ggml_tensor * s = dst->src[i];
++        GGML_ASSERT(s && s->type == GGML_TYPE_F32 && ggml_is_contiguous(s) &&
++                    s->ne[0] == n && s->ne[1] == (i < 3 ? 4 : n_t) && s->ne[2] == 1 && s->ne[3] == 1);
++    }
++    for (int64_t t = n_t*params->ith/params->nth; t < n_t*(params->ith + 1)/params->nth; ++t) {
++        const float * state[2];
++        float inv[2];
++        for (int k = 0; k < 2; ++k) {
++            state[k] = (const float *) dst->src[3 + k]->data + t*n;
++            float sq = 0.0f;
++            ggml_vec_dot_f32(n, &sq, 0, state[k], 0, state[k], 0, 1);
++            inv[k] = 1.0f/sqrtf(sq/n + eps);
++        }
++        for (int p = 0; p < 12; ++p) {
++            const float * query = (const float *) dst->src[p/4]->data + (p%4)*n;
++            float w[2];
++            float peak = -INFINITY;
++            for (int k = 0; k < 2; ++k) {
++                ggml_vec_dot_f32(n, &w[k], 0, state[k], 0, query, 0, 1);
++                w[k] *= inv[k]/sqrtf(n);
++                peak  = std::max(peak, w[k]);
++            }
++            float total = 0.0f;
++            for (int k = 0; k < 2; ++k) {
++                w[k]   = expf(w[k] - peak);
++                total += w[k];
++            }
++            float * out = (float *) dst->data + (p*n_t + t)*n;
++            ggml_vec_set_f32(n, out, 0.0f);
++            for (int k = 0; k < 2; ++k) {
++                ggml_vec_mad_f32(n, out, state[k], w[k]*inv[k]/total);
++            }
++        }
++    }
++}
++
+ // inkling2: dst = beta*tanh(gate/beta)*sigmoid(gate) * lb*tanh(up/lb) * weight, src[0] = [gate; up], src[1] has a weight per row
+ static void ggml_compute_forward_inkling2_situ(
+         const ggml_compute_params * params,
+@@ -12761,6 +12808,7 @@
+ } ggml_internal_ops[] = {
+     { "ggml_internal_saxpy", ggml_compute_forward_internal_saxpy },
+     { "ggml_inkling2_mix",   ggml_compute_forward_inkling2_mix   },
++    { "ggml_inkling2_mix3",  ggml_compute_forward_inkling2_mix3  },
+     { "ggml_inkling2_situ",  ggml_compute_forward_inkling2_situ  },
+     { "ggml_inkling2_conv",  ggml_compute_forward_inkling2_conv  },
+     { "ggml_inkling2_gate",  ggml_compute_forward_inkling2_gate  },
+--- a/ggml/src/ggml-vulkan/ggml-vulkan-types.h
++++ b/ggml/src/ggml-vulkan/ggml-vulkan-types.h
+@@ -1088,6 +1088,7 @@
+     vk_pipeline pipeline_mul_mat_id_tb_rot[3]; // for 576, 1152 and 2304 columns
+     vk_pipeline pipeline_mul_mat_id_tb[3]; // like _rot
+     vk_pipeline pipeline_inkling2_mix[8]; // by number of states
++    vk_pipeline pipeline_inkling2_mix3 = nullptr;   // optional three-layer K=2 tile
+     vk_pipeline pipeline_inkling2_situ;
+     vk_pipeline pipeline_inkling2_conv;
+     vk_pipeline pipeline_inkling2_gate;
+--- a/ggml/src/ggml-vulkan/ggml-vulkan.cpp
++++ b/ggml/src/ggml-vulkan/ggml-vulkan.cpp
+@@ -4645,6 +4645,23 @@
+         // many invocations with little work each, so that they do not wait for memory one value at a time
+         const bool large_groups = device->properties.limits.maxComputeWorkGroupInvocations >= 768 && device->properties.limits.maxComputeWorkGroupSize[0] >= 768;
+         const uint32_t mix_size = large_groups ? 576 : 192;
++        const bool use_mix_sub = device->subgroup_basic && device->subgroup_shuffle && device->subgroup_require_full_support && device->subgroup_size == 32 && (mix_size % 32 == 0) && (mix_size / 32 <= 18);
++        // Registration and lazy compilation must see the same opt-in.
++        static const bool mix3 = []() {
++            const char * opt = getenv("LLAMA_INKLING2_MIX3");
++            return opt && strcmp(opt, "1") == 0;
++        }();
++        const auto & limits = device->properties.limits;
++        if (mix3 && limits.maxComputeWorkGroupInvocations >= mix_size &&
++                limits.maxComputeWorkGroupSize[0] >= mix_size && limits.maxComputeSharedMemorySize >= (mix_size + 32u)*16u) {
++            if (use_mix_sub) {
++                ggml_vk_create_pipeline(device, device->pipeline_inkling2_mix3, "inkling2_mix3_sub", inkling2_mix3_sub_len, inkling2_mix3_sub_data,
++                        "main", 6, sizeof(vk_op_inkling2_push_constants), {1, 1, 1}, {mix_size, 576/mix_size}, 1, true, true, device->subgroup_size);
++            } else {
++                ggml_vk_create_pipeline(device, device->pipeline_inkling2_mix3, "inkling2_mix3", inkling2_mix3_len, inkling2_mix3_data,
++                        "main", 6, sizeof(vk_op_inkling2_push_constants), {1, 1, 1}, {mix_size, 576/mix_size}, 1, true);
++            }
++        }
+         for (uint32_t k = 1; k <= 8; ++k) {
+             ggml_vk_create_pipeline(device, device->pipeline_inkling2_mix[k - 1], "inkling2_mix", inkling2_mix_len, inkling2_mix_data, "main", 11, sizeof(vk_op_inkling2_push_constants), {1, 1, 1}, {k, mix_size, 2304/4/mix_size}, 1, true);
+         }
+@@ -12641,6 +12658,25 @@
+     if (strcmp(id, "ggml_inkling2_ctrl_pair") == 0) {
+         return ggml_vk_ctrl_pair_supported(device, op);
+     }
++    if (strcmp(id, "ggml_inkling2_mix3") == 0) {
++        const auto & limits = device->properties.limits;
++        if (!device->pipeline_inkling2_mix3 || op->ne[0] != 2304 || op->ne[1] < 1 || op->ne[1] > 32 ||
++                op->ne[2] != 12 || op->ne[3] != 1 || op->type != GGML_TYPE_F32 || !ggml_is_contiguous(op) ||
++                op->view_src || op->src[5] || ggml_nbytes(op) > limits.maxStorageBufferRange ||
++                ggml_get_op_params_f32(op, GGML_INTERNAL_OP_PARAMS) != 1e-6f ||
++                ggml_get_op_params_f32(op, GGML_INTERNAL_OP_PARAMS + 1) != 0.0f) {
++            return false;
++        }
++        for (int i = 0; i < 5; ++i) {
++            const ggml_tensor * s = op->src[i];
++            if (!s || s->ne[0] != 2304 || s->ne[1] != (i < 3 ? 4 : op->ne[1]) || s->ne[2] != 1 ||
++                    s->ne[3] != 1 || s->type != GGML_TYPE_F32 || !ggml_is_contiguous(s) ||
++                    ggml_nbytes(s) > limits.maxStorageBufferRange) {
++                return false;
++            }
++        }
++        // Continue through the common source alignment and workgroup checks.
++    }
+     if (strcmp(id, "ggml_inkling2_mix") == 0 && (op->ne[0] % 4 != 0 || op->ne[0] > 2304)) {
+         return false;
+     }
+@@ -12704,7 +12740,14 @@
+     const uint32_t n        = (uint32_t) dst->ne[0];
+     const uint32_t n_tokens = (uint32_t) dst->ne[1];
+ 
+-    if (strcmp(id, "ggml_inkling2_mix") == 0) {
++    if (strcmp(id, "ggml_inkling2_mix3") == 0) {
++        const vk_op_inkling2_push_constants pc = { { n, n_tokens, 3, 4 }, { f0, f1 } };
++        vk_pipeline pipeline = ctx->device->pipeline_inkling2_mix3;
++        ggml_pipeline_request_descriptor_sets(ctx, pipeline, 1);
++        ggml_vk_dispatch_pipeline(ctx, subctx, pipeline,
++            { buf(dst->src[0]), buf(dst->src[1]), buf(dst->src[2]), buf(dst->src[3]), buf(dst->src[4]), buf(dst) },
++            pc, { n_tokens, 1, 1 });
++    } else if (strcmp(id, "ggml_inkling2_mix") == 0) {
+         const ggml_tensor * query = dst->src[0];
+         uint32_t k = 0;
+         while (1 + k < GGML_MAX_SRC && dst->src[1 + k]) {
+--- a/ggml/src/ggml-vulkan/vulkan-shaders/vulkan-shaders-gen.cpp
++++ b/ggml/src/ggml-vulkan/vulkan-shaders/vulkan-shaders-gen.cpp
+@@ -1277,6 +1277,8 @@
+     string_to_spv("mul_mat_id_tb_rot", "mul_mat_id_tb_rot.comp", {});
+     string_to_spv("mul_mat_id_tb", "mul_mat_id_tb.comp", {{"FORCE_UNIFORM", "1"}});
+     string_to_spv("inkling2_mix", "inkling2_mix.comp", {});
++    string_to_spv("inkling2_mix3", "inkling2_mix3.comp", {});
++    string_to_spv("inkling2_mix3_sub", "inkling2_mix3.comp", {{"USE_SUBGROUP_SHUFFLE", "1"}});
+     string_to_spv("inkling2_situ", "inkling2_situ.comp", {});
+     string_to_spv("inkling2_conv", "inkling2_conv.comp", {});
+     string_to_spv("inkling2_gate", "inkling2_gate.comp", {});
+--- /dev/null
++++ b/ggml/src/ggml-vulkan/vulkan-shaders/inkling2_mix3.comp
+@@ -0,0 +1,121 @@
++#version 450
++
++#ifdef USE_SUBGROUP_SHUFFLE
++#extension GL_KHR_shader_subgroup_basic : require
++#extension GL_KHR_shader_subgroup_shuffle : require
++#endif
++
++// ggml_inkling2_mix3. One group per token. Host specializes exactly 576 vec4s.
++// Original query matrices stay separate. The output has 12 contiguous query planes.
++layout(constant_id = 0) const uint WG_SIZE = 192;
++layout(constant_id = 1) const uint PER_LANE = 3;
++layout(local_size_x_id = 0, local_size_y = 1, local_size_z = 1) in;
++layout(binding = 0) readonly buffer Q0 { vec4 q0[]; };
++layout(binding = 1) readonly buffer Q1 { vec4 q1[]; };
++layout(binding = 2) readonly buffer Q2 { vec4 q2[]; };
++layout(binding = 3) readonly buffer S0 { vec4 s0[]; };
++layout(binding = 4) readonly buffer S1 { vec4 s1[]; };
++layout(binding = 5) writeonly buffer Dest { vec4 dst[]; };
++
++layout(push_constant) uniform PushConstants {
++    uint  n;
++    uint  n_tokens;
++    uint  layers;
++    uint  queries;
++    float eps;
++    float eps_out;
++} p;
++
++#ifdef USE_SUBGROUP_SHUFFLE
++shared vec4 partial[18];
++
++float wave_sum(float x) {
++    x += subgroupShuffleXor(x, 16u);
++    x += subgroupShuffleXor(x, 8u);
++    x += subgroupShuffleXor(x, 4u);
++    x += subgroupShuffleXor(x, 2u);
++    x += subgroupShuffleXor(x, 1u);
++    return x;
++}
++#else
++shared vec4 scratch[WG_SIZE];
++shared vec4 partial[32];
++#endif
++
++// Each component follows the original mix reduction tree. All lanes call in lockstep.
++vec4 reduce_group(vec4 x) {
++#ifdef USE_SUBGROUP_SHUFFLE
++    vec4 y = vec4(wave_sum(x.x), wave_sum(x.y), wave_sum(x.z), wave_sum(x.w));
++    if (gl_SubgroupInvocationID == 0u) {
++        partial[gl_SubgroupID] = y;
++    }
++    const uint count = WG_SIZE/32u;
++#else
++    const uint lane = gl_LocalInvocationIndex;
++    scratch[lane] = x;
++    barrier();
++    if (lane < 32u) {
++        vec4 y = vec4(0.0);
++        for (uint i = lane; i < WG_SIZE; i += 32u) {
++            y += scratch[i];
++        }
++        partial[lane] = y;
++    }
++    const uint count = 32u;
++#endif
++    barrier();
++    vec4 sum = vec4(0.0);
++    for (uint i = 0; i < count; ++i) {
++        sum += partial[i];
++    }
++    barrier(); // Protect readers before reuse in the next reduction.
++    return sum;
++}
++
++vec4 read_query(uint layer, uint i) {
++    if (layer == 0u) { return q0[i]; }
++    if (layer == 1u) { return q1[i]; }
++    return q2[i];
++}
++
++void main() {
++    const uint id = gl_LocalInvocationIndex;
++    const uint t  = gl_WorkGroupID.x;
++    const uint n4 = p.n/4u;
++    vec4 a[PER_LANE], b[PER_LANE];
++    vec2 sq = vec2(0.0);
++    for (uint j = 0; j < PER_LANE; ++j) {
++        uint i = t*n4 + id + j*WG_SIZE;
++        a[j] = s0[i];
++        b[j] = s1[i];
++        sq += vec2(dot(a[j], a[j]), dot(b[j], b[j]));
++    }
++    vec2 inv = inversesqrt(reduce_group(vec4(sq, 0.0, 0.0)).xy/float(p.n) + p.eps);
++    const float scale = inversesqrt(float(p.n));
++    for (uint l = 0; l < p.layers; ++l) {
++        vec4 da = vec4(0.0), db = vec4(0.0);
++        for (uint q = 0; q < p.queries; ++q) {
++            for (uint j = 0; j < PER_LANE; ++j) {
++                vec4 x = read_query(l, q*n4 + id + j*WG_SIZE);
++                da[q] += dot(a[j], x);
++                db[q] += dot(b[j], x);
++            }
++        }
++        vec4 wa = reduce_group(da)*inv.x*scale;
++        vec4 wb = reduce_group(db)*inv.y*scale;
++        vec4 peak = max(max(vec4(-1e30), wa), wb);
++        wa = exp(wa - peak);
++        wb = exp(wb - peak);
++        vec4 total = wa + wb;
++        wa = wa*inv.x/total;
++        wb = wb*inv.y/total;
++        for (uint q = 0; q < p.queries; ++q) {
++            for (uint j = 0; j < PER_LANE; ++j) {
++                vec4 sum = vec4(0.0);
++                sum += wa[q]*a[j];
++                sum += wb[q]*b[j];
++                dst[((l*p.queries + q)*p.n_tokens + t)*n4 + id + j*WG_SIZE] = sum;
++            }
++        }
++    }
++}

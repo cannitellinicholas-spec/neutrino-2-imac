@@ -59,7 +59,9 @@ def replay(manifest):
         f=ROOT/'logs'/(key+'.txt')
         check(sha(f)==r['log_sha256'],'log mismatch')
         out[key]=parse(f.read_bytes(),shape)
-    check({'box-eight-1','server-eight-1','box-down-1','server-down-1','server-gate-1'}.issubset(seen),'missing measurements')
+    check(seen=={f'{h}-{s}-1' for h in ('box','server') for s in CASES},'unexpected measurement set')
+    for field in ('driver_sha256','binary_sha256','compiler'):
+        check(len({row[field] for row in manifest['runs']})==1,field+' mismatch')
     return out
 if __name__=='__main__':
     result=replay(json.loads((ROOT/'evidence.json').read_text()))

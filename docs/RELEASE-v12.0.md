@@ -1,6 +1,6 @@
 # Neutrino-2 iMac v12.0
 
-This is the integration point for the five Grok Build sessions and the earlier iMac experiments. The target is an Intel iMac with a Radeon Pro 5500 XT. The package contains a reproducible source overlay and launcher. The Git tag excludes local binaries, private session folders and weights. The [patch manifest](../patches/imac/series.json) pins the upstream revision, patch order, hashes and expected Git tree.
+This is the integration point for the five Grok Build sessions and the earlier iMac experiments. The target is an Intel iMac with a Radeon Pro 5500 XT. The package contains a reproducible source overlay and launcher. The Git tag excludes local binaries, private session folders and weights. The [patch manifest](https://github.com/cannitellinicholas-spec/neutrino-2-imac/blob/v12.0/patches/imac/series.json) pins the upstream revision, patch order, hashes and expected Git tree.
 
 ## Runtime decisions
 
@@ -17,9 +17,9 @@ Keep the switches unset for baseline selection. Set at most one for an isolated 
 ## What the measurements support
 
 - In earlier isolated Radeon trials, the two 32-token layouts used eight active experts, 2,304 rows and synthetic weights. The down projection took 46.20% and 31.43% less time, and gate/up took 40.63% and 42.78% less time. All 24 paired blocks favored NV8. These measurements included counting, multiplication, submission and completion. They excluded rotation and the rest of the model. The number of active experts is unknown at host selection time. The 16-expert timing runs exceeded a memory gate and are excluded.
-- The [two-host Linux experiment](../benchmarks/linux-vulkan/README.md) favored NV32 in all 60 paired blocks. NV8 took 9.45–38.39% longer. The test used Mesa software Vulkan on CPU. Its 165,150,720 exact word comparisons include repetitions of the same inputs.
-- The [host tests](../tests/kernel/README.md) cover selection, descriptors, build outputs and graph order. These checks establish no v12.0 tokens per second or full-model quality result. The historical measurements in the main README belong to earlier versions.
+- The [two-host Linux experiment](https://github.com/cannitellinicholas-spec/neutrino-2-imac/tree/v12.0/benchmarks/linux-vulkan) favored NV32 in all 60 paired blocks. NV8 took 9.45–38.39% longer. The test used Mesa software Vulkan on CPU. Its 165,150,720 exact word comparisons include repetitions of the same inputs.
+- The [host tests](https://github.com/cannitellinicholas-spec/neutrino-2-imac/tree/v12.0/tests/kernel) cover selection, descriptors, build outputs and graph order. These checks establish no v12.0 tokens per second or full-model quality result. The historical measurements in the main README belong to earlier versions.
 
 ## Reproduction
 
-Run `./scripts/verify-offline.sh` from the repository root. The script uses stub executables, synthetic responses and archived Linux traces. For a build, use a fresh source and build directory and run `./scripts/build-imac-vulkan.sh`. The preparer accepts an already verified overlay or a clean pinned baseline. It rejects unknown or partial trees. Follow the [kernel checks](../tests/kernel/README.md) with the resulting build. Revert by selecting the prior tag in a separate checkout and rebuilding. No setup or verification step changes a managed service.
+Run `./scripts/verify-offline.sh` from the repository root. The script uses stub executables, synthetic responses and archived Linux traces. For a build, use a fresh source and build directory and run `./scripts/build-imac-vulkan.sh`. The preparer accepts an already verified overlay or a clean pinned baseline. It rejects unknown or partial trees. Follow the [kernel checks](https://github.com/cannitellinicholas-spec/neutrino-2-imac/tree/v12.0/tests/kernel) with the resulting build. Revert by selecting the prior tag in a separate checkout and rebuilding. No setup or verification step changes a managed service.

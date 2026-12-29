@@ -1,0 +1,23 @@
+--- a/common/sampling.cpp
++++ b/common/sampling.cpp
+@@ -543,6 +543,7 @@
+         /* .cur     = */ snapshot_candidates(gsmpl->cur_p),
+         /* .cur_p   = */ gsmpl->cur_p,
+         /* .rng     = */ gsmpl->rng,
++        /* .t_total_us = */ gsmpl->t_total_us,
+     };
+     result->cur_p.data = result->cur.empty() ? nullptr : result->cur.data();
+     return result;
+--- a/src/llama-sampler.cpp
++++ b/src/llama-sampler.cpp
+@@ -713,6 +713,10 @@
+     const auto * chain_src = (const llama_sampler_chain *) smpl->ctx;
+ 
+     auto * result = llama_sampler_chain_init(chain_src->params);
++    // Preserve the checkpoint totals. Backend graph placement stays local.
++    auto * chain_dst = (llama_sampler_chain *) result->ctx;
++    chain_dst->t_sample_us = chain_src->t_sample_us;
++    chain_dst->n_sample    = chain_src->n_sample;
+ 
+     for (const auto & smpl : chain_src->samplers) {
+         llama_sampler_chain_add(result, llama_sampler_clone(smpl.ptr));

@@ -1,7 +1,7 @@
 {
-  "version": "v12.0",
+  "version": "v12.5",
   "base": "1579b02545274244eb159d204218d8dfab37baf0",
-  "tree": "d9cd9e4997dfa5733b4c57d827b2b9610ed61154",
+  "tree": "515bfc0c5542ecaff2f325dd2b8ddb0099022a74",
   "patches": [
     {
       "path": "patches/imac-rdna1-moltenvk.patch",
@@ -18,6 +18,26 @@
     {
       "path": "patches/imac/03-early-bias.patch",
       "sha256": "4c3c8a4f1f9143d164fa1e572e142e50a0005902b38fdca26fcfa6ad839e811e"
+    },
+    {
+      "path": "patches/imac/04-sampler.patch",
+      "sha256": "4f9a2cbf1f3be857f2c46ff3f26501f72c876463a22d391c93459672f75f4b5e"
+    },
+    {
+      "path": "patches/imac/06-submission-note.patch",
+      "sha256": "47c7cc3a8bdb4dc4445954160a6531694c3aec36fe2bb799d9e3aeddeb5b5d1a"
+    },
+    {
+      "path": "patches/imac/07-mix3.patch",
+      "sha256": "85d2b4dbda7eebab3891bf1540a3ea5e04a9ee19087068b7a074bf8642ad8255"
+    },
+    {
+      "path": "patches/imac/08-candidate-window.patch",
+      "sha256": "530347462deed7bd828ce48c1d0ecb33e024ce62d20e6a7fbcf2ed09f7ae00ff"
+    },
+    {
+      "path": "patches/imac/09-sampler-counters.patch",
+      "sha256": "15bd4975a91193853a3a5d9e8ff9747dd77f001722851edca1ab197a93562f6d"
     }
   ]
 }

@@ -1,0 +1,41 @@
+{
+  "binary_sha256": "63f0db32a64b25cb91f40ecd140538fdce2df69c99f77b5635b036cd4296d822",
+  "device": "AMD Radeon Pro 5500 XT",
+  "driver_sha256": "23504976fd92acf2add38b6b3772f00a068b2c4a786ec4882bc22aa65461f286",
+  "guard": {
+    "delta_peak_gart_mib": 48.57,
+    "delta_peak_inuse_mib": 124.6,
+    "delta_peak_sysmem_mib": 48.57,
+    "eviction_wait_delta": 0,
+    "gates": {
+      "G0": "PASS",
+      "G1": "PASS",
+      "G2": "PASS",
+      "G3": "PASS",
+      "G4": "PASS",
+      "G5": "PASS",
+      "G6": "PASS",
+      "G7": "PASS",
+      "G8": "PASS",
+      "G9": "SKIP"
+    },
+    "iosurface_pageout_delta": 0,
+    "logged_host_mib": 0,
+    "max_temp_c": 76,
+    "min_reclaimable_headroom_mib": 745.62,
+    "recovery_count_delta": 0,
+    "samples": 13,
+    "surface_buffer_pageout_delta": 0,
+    "texture_pageout_delta": 0
+  },
+  "guard_receipt_sha256": "ec20d38bfb7e18d716d5f824361bae97d05b0b61b3392cd4b91e1f44d38bc35b",
+  "implementation": "MoltenVK",
+  "managed_identity_unchanged": true,
+  "original_log_sha256": "65d02eb4b5dad1193297ee049d2f2c9024d3b239f9b1d72a4656f51073c20879",
+  "sensor_trace_sha256": "69cecc99598f01c73f158b13eab3d279d8f36adee859668703c6471f48d2fa99",
+  "source_sha256": {
+    "compare.cpp": "6ffbf8156c19ba856e339a58ebc7dd6276187e61c4179881dac8d4921a9d3167",
+    "modules.sha256": "dc934fc0b7185d36ee21ef22b563d4b34688ad7ee35ae949cbcbd0d5919bf65f"
+  },
+  "trace_sha256": "b40ae261b481d8458ca21303043b636494d3403df6c1bac2f9fb223530f16ebc"
+}

@@ -1,0 +1,11 @@
+--- a/ggml/src/ggml-vulkan/ggml-vulkan.cpp
++++ b/ggml/src/ggml-vulkan/ggml-vulkan.cpp
+@@ -16903,7 +16903,7 @@
+     // On weaker AMD GPUs larger submissions can hit a driver timeout, submit more often to avoid this
+     if (ctx->device->vendor_id == VK_VENDOR_ID_AMD && ctx->device->shader_core_count > 0) {
+         if (ctx->device->driver_id == vk::DriverId::eMoltenvk) {
+-            // Dual-display 5K+1080p smoothness cap (60 Hz = 16.67 ms budget) now that MUL_MAT_ID_TB FLOPs are counted
++            // Initial cap for counted operations. MUL_MAT_ID_TB returns zero and still follows the growing node limit.
+             flops_cap = 12'000'000'000ULL;
+         } else if (ctx->device->architecture == AMD_GCN && ctx->device->shader_core_count < 32) {
+             flops_cap = 500'000'000ULL * ctx->device->shader_core_count;

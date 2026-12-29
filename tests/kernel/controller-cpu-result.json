@@ -24,10 +24,10 @@
   "result": "PASS",
   "sha256": {
     "controller_cpu.cpp": "dbbb60015d4111890fd8c09a8a8f9f2d5a0303a5ca8dabe8e31f5788e7b8604b",
-    "inkling2.cpp": "39aa23e83b404e96c614b65968796719d1a1bff26e5ca9589d0d827943401fb3",
+    "inkling2.cpp": "02dbc763dd855d5ed7c0f3425adbf3bf2466ce9e45c29edb2831564de16c742e",
     "libggml-base.1.2.0.dylib": "e24fe55c72559e8266589359e5c374d8ecbb9135d8aca2913d253ad51de82186",
-    "libggml-cpu.1.2.0.dylib": "ba685d48a35b6d6d1e2950f9a7f59f4adb843dbc67e99b0f544f1d386ae8052c",
-    "ops.cpp": "44202088974026fedb597c05f21f6d7b80728469442c26ce1dbe7df31ff45a49",
+    "libggml-cpu.1.2.0.dylib": "4717fbbc02632b71ce5087fd44871af97fa28970408644d6fb43118596f0aa76",
+    "ops.cpp": "67d4a7dee2664a7c210fce4ebc6def75bd2c26318db8a4d2f04afba929bd3b3e",
     "test_controller_cpu.py": "37cd2093fdadcdd43e07842f03caccd900764ee293fda75b7374d25d20f0f297"
   },
   "test": "N2-113",

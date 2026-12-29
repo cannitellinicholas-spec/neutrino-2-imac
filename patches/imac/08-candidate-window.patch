@@ -1,0 +1,46 @@
+--- a/common/sampling.cpp
++++ b/common/sampling.cpp
+@@ -523,17 +523,29 @@
+     gsmpl->reset();
+ }
+ 
++// A filter (e.g. XTC) can advance data within the logits vector. Snapshot
++// exactly the visible candidates, keeping selected relative to that window.
++static std::vector<llama_token_data> snapshot_candidates(const llama_token_data_array & view) {
++    if (!view.size) {
++        return {};
++    }
++    GGML_ASSERT(view.data != nullptr);
++    return {view.data, view.data + view.size};
++}
++
+ struct common_sampler * common_sampler_clone(common_sampler * gsmpl) {
+-    return new common_sampler {
++    auto * result = new common_sampler {
+         /* .params  = */ gsmpl->params,
+         /* .grmr    = */ llama_sampler_clone(gsmpl->grmr),
+         /* .rbudget = */ llama_sampler_clone(gsmpl->rbudget),
+         /* .chain   = */ llama_sampler_clone(gsmpl->chain),
+         /* .prev    = */ gsmpl->prev,
+-        /* .cur     = */ gsmpl->cur,
++        /* .cur     = */ snapshot_candidates(gsmpl->cur_p),
+         /* .cur_p   = */ gsmpl->cur_p,
+         /* .rng     = */ gsmpl->rng,
+     };
++    result->cur_p.data = result->cur.empty() ? nullptr : result->cur.data();
++    return result;
+ }
+ 
+ void common_sampler_copy(const common_sampler * src, common_sampler * dst) {
+@@ -550,9 +562,9 @@
+ 
+     dst->params     = src->params;
+     dst->prev       = src->prev;
+-    dst->cur        = src->cur;
++    dst->cur        = snapshot_candidates(src->cur_p);
+     dst->cur_p      = src->cur_p;
+-    dst->cur_p.data = src->cur_p.data ? dst->cur.data() : nullptr; // re-point to dst's buffer
++    dst->cur_p.data = dst->cur.empty() ? nullptr : dst->cur.data();
+     dst->rng        = src->rng;
+     dst->t_total_us = src->t_total_us;
+ }

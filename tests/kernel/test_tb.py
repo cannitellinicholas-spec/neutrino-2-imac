@@ -7,6 +7,7 @@ CPP,TYPES,PUSH,COMMON=['ggml-vulkan'+s for s in ('.cpp','-types.h','-push-consta
 PINS={
     'vulkan-shaders/count_experts.comp':'57afe6e09f9137d92edec50f7ae3c601de8571c7387fafe0483cca06b49a613d',
     'vulkan-shaders/mul_mat_id_tb.comp':'ec7da1c87e092614770f32db5137131673a970a01ae55aea2c31993cff1aa8ed',
+    'vulkan-shaders/mul_mat_id_tb_rot.comp':'6182da17e4d79bc75f572fd66fc102bb1bd923c703ea66a485520c99b39616b9',
 }
 
 def need(condition, why):

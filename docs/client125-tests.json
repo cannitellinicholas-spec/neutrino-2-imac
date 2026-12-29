@@ -1,0 +1,55 @@
+{
+  "scope": "offline synthetic fixtures only",
+  "schema": "bench_client_v104",
+  "source_sha256": {
+    "tools/bench_client_v104.py": "c91a5c764787fcd270b400c0494536e4c2454eedb791785506eec869715f4320",
+    "tests/test_bench_client_v104.py": "698d714509408acec8b4eeed03c9754c0e252e2f46831bc53a6efc8c5ed6be80"
+  },
+  "default_unittest": {
+    "3.9.6": {
+      "discovered": 106,
+      "passed": 102,
+      "skipped": 4,
+      "failed": 0,
+      "errors": 0
+    },
+    "3.15.2": {
+      "discovered": 106,
+      "passed": 102,
+      "skipped": 4,
+      "failed": 0,
+      "errors": 0
+    }
+  },
+  "skipped": {
+    "private_history": 3,
+    "trusted_fixture_opt_in": 1
+  },
+  "default_guard": "Python audit hook blocking sockets and child processes",
+  "cpp_fixture": {
+    "python": "3.9.6",
+    "command": "N2_TEST_TRUSTED_ROTATIONS=1 python3 -I -S -B tests/test_bench_client_v104.py TestTrustedRotationFixtures",
+    "result": "pass",
+    "cpu_guard": true,
+    "ubsan": true,
+    "positive_implementations": 4,
+    "cases_per_positive": 56,
+    "wrong_direction_rejected": 1,
+    "undefined_behavior_rejected": 2,
+    "compilation_rejected": 3,
+    "generated_answers_executed": 0
+  },
+  "original_workspace_regression": [
+    "PASS six patch identities and reversal of client and test bytes",
+    "PASS seven patch digests, client and test reversal to empty files",
+    "PASS eight patch digests, selected paths reversed, timestamp and interval source checks",
+    "PASS nine patch digests, byte-exact reversal and unchanged streaming parser and timing helper",
+    "PASS ten patch identities and byte reversal. Nonstream decoder and joint timing helper unchanged",
+    "PASS 11 patch identities and byte reversal. Validators, receipt checks and durable error path unchanged",
+    "PASS same 28 stream and 16 nonstream dispositions",
+    "PASS 512 generated streams, 135 prior grid rows and 10500 complete clock replays",
+    "PASS CLI timer interrupted three in-memory stalls, closed the body, propagated cancellation and respected existing handler"
+  ],
+  "live_inference": false,
+  "private_history_used": false
+}

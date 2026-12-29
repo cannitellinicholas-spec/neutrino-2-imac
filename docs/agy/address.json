@@ -1,0 +1,16 @@
+{
+  "cases": 1369644,
+  "negative_controls": {
+    "all_tokens_zero": 18432,
+    "always_flat": 715680,
+    "single_uses_used_stride": 3024
+  },
+  "patch_sha256": "ee92c262a5da3658b148460d42db58a4e780c633163c572c93fdfe6ea7cce680",
+  "routes": {
+    "contiguous": 209952,
+    "other_tokens": 24576,
+    "single": 3996,
+    "strided": 734832,
+    "token_zero": 396288
+  }
+}

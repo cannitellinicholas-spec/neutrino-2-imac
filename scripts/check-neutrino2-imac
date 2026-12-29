@@ -1,0 +1,292 @@
+#!/usr/bin/env python3
+"""Health, readiness, and mutual-exclusion check for iMac Neutrino-2 (127.0.0.1:8104).
+
+Verifies the persistent managed service `ai.local.neutrino2-imac`, strict
+JSON schemas for /health, /v1/models, and /slots (-np 1), disabled & unloaded
+status of retired services, Homebrew MoltenVK 1.4.2, and the separate :8090
+identity adapter.
+"""
+import argparse
+import json
+import os
+import plistlib
+import shlex
+import subprocess
+import sys
+import urllib.request
+
+SCRIPT_DIR = os.path.dirname(os.path.realpath(__file__))
+REPO_ROOT = os.path.dirname(SCRIPT_DIR)
+DEFAULT_GUARD = os.path.join(REPO_ROOT, "tools", "imac_guard.py")
+PYTHON_BIN = os.environ.get("PYTHON_BIN", sys.executable)
+BIN_DIR = os.environ.get("NEUTRINO2_ROUTE_A_BIN") or os.path.join(REPO_ROOT, "build", "llama.cpp-vulkan", "bin")
+BIN_PATH = os.environ.get("NEUTRINO2_BIN_PATH") or os.path.join(BIN_DIR, "llama-server")
+MODEL_DIR = os.environ.get("FERMION_MODEL_DIR") or os.path.expanduser("~/.fermion/models")
+PACKED = os.path.join(MODEL_DIR, "neutrino-2-packed.gguf")
+DRAFT = os.path.join(MODEL_DIR, "neutrino-2-draft.gguf")
+GUARD_PY = os.environ.get("NEUTRINO2_GUARD_PY", DEFAULT_GUARD)
+OPENCODE_CFG = os.environ.get("NEUTRINO2_OPENCODE_CFG", os.path.expanduser("~/.config/opencode/opencode.json"))
+WRAPPER = os.environ.get("NEUTRINO2_WRAPPER", "/usr/local/bin/opencode-neutrino")
+PORT = os.environ.get("NEUTRINO2_PORT", "8104")
+ADAPTER_PORT = os.environ.get("NEUTRINO2_ADAPTER_PORT", "8090")
+BASE_URL = os.environ.get("NEUTRINO2_BASE_URL", f"http://127.0.0.1:{PORT}")
+EXPECTED_BASE_URL = os.environ.get("NEUTRINO2_EXPECTED_BASE_URL", f"{BASE_URL}/v1")
+UID_DOMAIN = os.environ.get("NEUTRINO2_GUI_DOMAIN", f"gui/{os.getuid()}")
+NEUTRINO_LABEL = os.environ.get("NEUTRINO2_LABEL", "ai.local.neutrino2-imac")
+LABEL_PREFIX = NEUTRINO_LABEL.rpartition(".")[0] or "ai.local"
+RETIRED_LABELS = tuple(f"{LABEL_PREFIX}.{name}" for name in ("llama-server", "llama-gemma4"))
+EXPECTED_MVK_PREFIXES = ("/usr/local/opt/molten-vk/lib/libMoltenVK.dylib", "/usr/local/Cellar/molten-vk/")
+
+LAUNCHCTL_CMD = shlex.split(os.environ.get("NEUTRINO2_LAUNCHCTL_CMD", "launchctl"))
+LSOF_CMD = shlex.split(os.environ.get("NEUTRINO2_LSOF_CMD", "lsof"))
+IOREG_CMD = shlex.split(
+    os.environ.get(
+        "NEUTRINO2_IOREG_CMD",
+        "ioreg -r -d 1 -c AMDRadeonX6000_AMDNavi14GraphicsAccelerator -a",
+    )
+)
+CURL_CMD = os.environ.get("NEUTRINO2_CURL_CMD", "").strip()
+
+
+def fetch_text(url, timeout=3):
+    if CURL_CMD:
+        cmd = shlex.split(CURL_CMD) + ["-sfS", "--max-time", str(timeout), url]
+        p = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout + 2)
+        if p.returncode != 0:
+            raise RuntimeError(f"curl failed (rc={p.returncode}): {p.stderr.strip()}")
+        return p.stdout
+    with urllib.request.urlopen(url, timeout=timeout) as r:
+        return r.read().decode("utf-8", errors="strict")
+
+
+def main():
+    ap = argparse.ArgumentParser(description="Check iMac Neutrino-2 persistent default health and readiness")
+    ap.add_argument(
+        "--require-idle",
+        action="store_true",
+        help="Fail if the Neutrino-2 /slots endpoint reports an occupied/busy slot",
+    )
+    args = ap.parse_args()
+
+    fails = []
+
+    def ok(m):
+        print(f"[OK]   {m}")
+
+    def info(m):
+        print(f"[INFO] {m}")
+
+    def fail(m):
+        print(f"[FAIL] {m}")
+        fails.append(m)
+
+    print(f"=== Neutrino-2 iMac Persistent Default Check (127.0.0.1:{PORT}) ===")
+
+    for label, p in [("Route A binary", BIN_PATH), ("packed GGUF", PACKED), ("draft GGUF", DRAFT)]:
+        if os.path.isfile(p):
+            size_mb = os.path.getsize(p) / (1024 * 1024)
+            ok(f"{label} present: {p} ({size_mb:.1f} MiB)")
+        else:
+            fail(f"{label} missing: {p}")
+
+    # Mutual exclusion & competing GPU llama-server scan via imac_guard.py (fail-closed)
+    scan_cmd = [PYTHON_BIN, GUARD_PY, "scan", "--allow-port", PORT]
+    scan = subprocess.run(scan_cmd, capture_output=True, text=True)
+    if scan.returncode != 0:
+        fail(f"imac_guard.py scan failed (rc={scan.returncode}): {scan.stderr.strip()}")
+    else:
+        try:
+            sdata = json.loads(scan.stdout)
+            if not sdata.get("ok"):
+                fail("imac_guard.py scan returned not-ok")
+            else:
+                khits = sdata.get("kettle_hits") or []
+                chits = sdata.get("competing_llama_hits") or []
+                if not khits:
+                    ok(f"no local UsualKettle / CPU llama process ({sdata.get('parsed_rows')} rows parsed)")
+                else:
+                    fail(f"local UsualKettle / CPU llama detected: {khits[0]}")
+                if not chits:
+                    ok(f"no competing local GPU llama-server outside port {PORT}")
+                else:
+                    fail(f"competing local GPU llama-server detected: {chits[0]}")
+        except Exception as exc:
+            fail(f"failed to parse imac_guard.py scan output: {exc}")
+
+    # LaunchAgent checks (fixes double-FAIL when loaded but not running; checks retired labels not loaded)
+    lc_list = subprocess.run(LAUNCHCTL_CMD + ["list"], capture_output=True, text=True)
+    n2_pid = None
+    found_n2_label = False
+    loaded_retired = []
+    if lc_list.returncode == 0:
+        for line in lc_list.stdout.splitlines():
+            parts = line.split("\t")
+            if len(parts) != 3:
+                continue
+            lbl = parts[2].strip()
+            if lbl == NEUTRINO_LABEL:
+                found_n2_label = True
+                if parts[0].strip().isdigit():
+                    n2_pid = int(parts[0].strip())
+                    ok(f"LaunchAgent {NEUTRINO_LABEL} active (pid={n2_pid})")
+                else:
+                    fail(
+                        f"LaunchAgent {NEUTRINO_LABEL} loaded but not running "
+                        f"(pid={parts[0]!r}, exit={parts[1]!r})"
+                    )
+            elif lbl in RETIRED_LABELS:
+                loaded_retired.append((lbl, parts[0].strip(), parts[1].strip()))
+        if not found_n2_label:
+            fail(f"LaunchAgent {NEUTRINO_LABEL} not loaded")
+        for lbl, pid_s, exit_s in loaded_retired:
+            fail(f"retired LaunchAgent {lbl} is still loaded in launchctl list (pid={pid_s!r}, exit={exit_s!r})")
+    else:
+        fail(f"launchctl list failed (rc={lc_list.returncode})")
+
+    lc_dis = subprocess.run(LAUNCHCTL_CMD + ["print-disabled", UID_DOMAIN], capture_output=True, text=True)
+    if lc_dis.returncode != 0:
+        fail(f"launchctl print-disabled {UID_DOMAIN} failed (rc={lc_dis.returncode})")
+    else:
+        for retired in RETIRED_LABELS:
+            if f'"{retired}" => disabled' in lc_dis.stdout:
+                ok(f"retired LaunchAgent {retired} is disabled")
+            else:
+                fail(f"retired LaunchAgent {retired} is NOT disabled")
+
+    # Strict HTTP checks via imac_guard.py: /health, /v1/models, /slots
+    try:
+        h_raw = fetch_text(f"{BASE_URL}/health", timeout=3)
+        h_chk = subprocess.run([PYTHON_BIN, GUARD_PY, "check-health"], input=h_raw, capture_output=True, text=True)
+        if h_chk.returncode == 0:
+            ok(f"Neutrino-2 {BASE_URL}/health strict JSON status=ok")
+        else:
+            fail(f"Neutrino-2 {BASE_URL}/health failed strict check: {h_chk.stdout.strip()}")
+    except Exception as exc:
+        fail(f"Neutrino-2 {BASE_URL}/health unreachable: {exc}")
+
+    try:
+        m_raw = fetch_text(f"{BASE_URL}/v1/models", timeout=3)
+        m_chk = subprocess.run(
+            [PYTHON_BIN, GUARD_PY, "check-models", "--alias", "neutrino-2"],
+            input=m_raw,
+            capture_output=True,
+            text=True,
+        )
+        if m_chk.returncode == 0:
+            m_info = json.loads(m_chk.stdout)
+            ok(f"Neutrino-2 /v1/models strict JSON advertises: {m_info.get('ids')}")
+        else:
+            fail(f"Neutrino-2 /v1/models failed strict check: {m_chk.stdout.strip()}")
+    except Exception as exc:
+        fail(f"Neutrino-2 {BASE_URL}/v1/models check failed: {exc}")
+
+    try:
+        s_raw = fetch_text(f"{BASE_URL}/slots", timeout=3)
+        slot_cmd = [PYTHON_BIN, GUARD_PY, "check-slots", "--expected-count", "1"]
+        if not args.require_idle:
+            slot_cmd.append("--allow-occupied")
+        s_chk = subprocess.run(slot_cmd, input=s_raw, capture_output=True, text=True)
+        try:
+            s_info = json.loads(s_chk.stdout) if s_chk.stdout.strip() else {}
+        except Exception:
+            s_info = {"state": "malformed", "reason": s_chk.stdout.strip()}
+
+        if s_chk.returncode == 0:
+            s0 = (s_info.get("slots") or [{}])[0]
+            if s_info.get("state") == "idle":
+                ok(
+                    f"Neutrino-2 /slots strict valid & idle: count={s_info.get('count')} "
+                    f"n_ctx={s0.get('n_ctx')} speculative={s0.get('speculative')} is_processing=False"
+                )
+            else:
+                info(
+                    f"Neutrino-2 /slots strict valid but OCCUPIED: busy_ids={s_info.get('busy_ids')} "
+                    f"count={s_info.get('count')} n_ctx={s0.get('n_ctx')} speculative={s0.get('speculative')}"
+                )
+        else:
+            fail(
+                f"Neutrino-2 /slots failed strict check "
+                f"(state={s_info.get('state', 'unknown')} reason={s_info.get('reason', s_chk.stdout.strip())})"
+            )
+    except Exception as exc:
+        fail(f"Neutrino-2 {BASE_URL}/slots check failed: {exc}")
+
+    # Verify live llama-server PID binds 127.0.0.1:PORT, matches LaunchAgent PID, and loads Homebrew MoltenVK
+    lsof_srv = subprocess.run(LSOF_CMD + ["-nP", f"-iTCP:{PORT}", "-sTCP:LISTEN"], capture_output=True, text=True)
+    srv_pid = None
+    for line in lsof_srv.stdout.splitlines()[1:]:
+        if f"127.0.0.1:{PORT}" in line:
+            parts = line.split()
+            if len(parts) >= 2 and parts[1].isdigit():
+                srv_pid = int(parts[1])
+                ok(f"loopback bind verified: {parts[0]} pid={srv_pid} on 127.0.0.1:{PORT}")
+        elif f"*:{PORT}" in line or f"0.0.0.0:{PORT}" in line:
+            fail(f"unsafe non-loopback bind on {PORT}: {line.strip()}")
+    if srv_pid is None:
+        fail(f"no listener found on 127.0.0.1:{PORT}")
+    else:
+        if n2_pid is not None and srv_pid != n2_pid:
+            fail(f"PID mismatch: LaunchAgent {NEUTRINO_LABEL} pid={n2_pid} != 127.0.0.1:{PORT} listener pid={srv_pid}")
+        lsof_mvk = subprocess.run(LSOF_CMD + ["-p", str(srv_pid)], capture_output=True, text=True)
+        if lsof_mvk.returncode != 0 or not any(
+            line.endswith(" " + os.path.realpath(BIN_PATH)) or line.endswith(" " + BIN_PATH)
+            for line in lsof_mvk.stdout.splitlines() if "txt" in line.split()[:4]
+        ):
+            fail(f"listener pid={srv_pid} does not have the expected executable mapped: {BIN_PATH}")
+        mvk_lines = [l for l in lsof_mvk.stdout.splitlines() if "MoltenVK" in l]
+        if (
+            mvk_lines
+            and any(any(pref in l for pref in EXPECTED_MVK_PREFIXES) and l.endswith("/libMoltenVK.dylib") for l in mvk_lines)
+            and not any("VulkanSDK" in l for l in mvk_lines)
+        ):
+            ok(f"MoltenVK verified (Homebrew): {mvk_lines[0].split()[-1]}")
+        else:
+            fail(f"unexpected MoltenVK loaded by pid={srv_pid}: {mvk_lines[:3]}")
+
+    # Verify identity adapter preserved on 127.0.0.1:8090
+    lsof_ad = subprocess.run(LSOF_CMD + ["-nP", f"-iTCP:{ADAPTER_PORT}", "-sTCP:LISTEN"], capture_output=True, text=True)
+    if f"127.0.0.1:{ADAPTER_PORT}" in lsof_ad.stdout:
+        ok(f"identity adapter preserved on 127.0.0.1:{ADAPTER_PORT}")
+    else:
+        fail(f"identity adapter missing on 127.0.0.1:{ADAPTER_PORT}")
+
+    # ioreg Radeon Pro 5500 XT telemetry
+    try:
+        ir = subprocess.run(IOREG_CMD, capture_output=True, check=True)
+        arr = plistlib.loads(ir.stdout)
+        if arr:
+            perf = arr[0].get("PerformanceStatistics", {})
+            in_use = perf.get("inUseVidMemoryBytes", 0) / (1024 * 1024)
+            free = perf.get("vramFreeBytes", 0) / (1024 * 1024)
+            orphan = perf.get("orphanedReusableVidMemoryBytes", 0) / (1024 * 1024)
+            temp = perf.get("Temperature(C)", "n/a")
+            rec = perf.get("recoveryCount", "n/a")
+            ok(
+                f"Radeon Pro 5500 XT: inUse={in_use:.1f} MiB free={free:.1f} MiB "
+                f"orphanReuse={orphan:.1f} MiB temp={temp}C recoveryCount={rec}"
+            )
+    except Exception as exc:
+        info(f"ioreg GPU telemetry unavailable: {exc}")
+
+    # OpenCode config & wrapper
+    if os.path.isfile(WRAPPER) and os.access(WRAPPER, os.X_OK):
+        ok(f"executable present: {WRAPPER}")
+    else:
+        fail(f"missing/non-executable: {WRAPPER}")
+
+    try:
+        with open(OPENCODE_CFG, "r", encoding="utf-8") as f:
+            cfg = json.load(f)
+        bu = (((cfg.get("provider") or {}).get("neutrino") or {}).get("options") or {}).get("baseURL")
+        if bu == EXPECTED_BASE_URL:
+            ok(f"opencode.json provider.neutrino.options.baseURL == {bu}")
+        else:
+            fail(f"opencode.json provider.neutrino.options.baseURL mismatch: got {bu!r}, expected {EXPECTED_BASE_URL!r}")
+    except Exception as exc:
+        fail(f"failed to parse {OPENCODE_CFG}: {exc}")
+
+    sys.exit(0 if not fails else 1)
+
+
+if __name__ == "__main__":
+    main()

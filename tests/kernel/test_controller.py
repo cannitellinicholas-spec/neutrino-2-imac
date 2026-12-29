@@ -23,7 +23,7 @@ def extract(src,w):
     (w/'route.inc').write_text(route.split('{',1)[1])
     (w/'pipeline.inc').write_text(part(h,'        const uint32_t gate_size = device->','\n        ggml_vk_create_pipeline(device, device->pipeline_inkling2_ctrl_gate,'))
     op=part(h,'static void ggml_vk_inkling2_op(','    } else if (strcmp(id, "ggml_inkling2_ctrl_down")')
-    dispatch=part(op,'    const char * id =','    auto buf =')+part(op,'    const uint32_t n        =','    if (strcmp(id, "ggml_inkling2_mix")')
+    dispatch=part(op,'    const char * id =','    auto buf =')+part(op,'    const uint32_t n        =','    if (strcmp(id, "ggml_inkling2_mix3")')
     dispatch+=op[op.index('if (strcmp(id, "ggml_inkling2_ctrl_pair")'): ]+'}\n'
     (w/'dispatch.inc').write_text(dispatch)
     if "return ggml_vk_ctrl_pair_supported(device, op);" not in h: raise ValueError("missing support predicate")

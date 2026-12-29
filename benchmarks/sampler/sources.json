@@ -1,0 +1,21 @@
+{
+  "src/llama-sampler.h": "d39c6bfd6c966acde7bfaeb55f08c176b3d9078bc5e8e8de2eee504fc66c258b",
+  "common/sampling.h": "63faa4ccb76fd466d3b5d86b14bc84a890bafa1f972fc46f66230eeb3384ce29",
+  "common/common.h": "2fe1bb4d75e2952c7db41d31b5c5a30dad2c41aa775284a8fa6b1310bf48cce3",
+  "common/reasoning-budget.h": "bef856179c9e76b779139e6fd712199aab2efd3e49facbe8ed6e8691dee69cd8",
+  "include/llama.h": "c959c06ffe64453f92101420bcd152dae5874a7751232b84679bb637322580a0",
+  "include/llama-cpp.h": "26175c5711004432b5678d6b14ce711a79388ff96eeff46dab3c9f8a3694521d",
+  "ggml/include/ggml.h": "79b3c332db6cce5a7b8c0cf764c28a1fd6e4a54500c6372afcc7d2812e506ae7",
+  "ggml/include/ggml-alloc.h": "d114067f9099c4a0e2bbc0625c676d4894d9cf0ea27168ee072c7de0e71bb51d",
+  "ggml/include/ggml-cpu.h": "316279e004cdeb8e6ef78599acb602bf79a8abdf897fed9fd1914808c1518c6e",
+  "ggml/include/ggml-backend.h": "31879e16308b7894f2156d34d0fb4fbf62e919c11799ebe656e5f9b2d2415052",
+  "ggml/include/ggml-opt.h": "3586de1bc8a934b5c72339e2b6937b0641e8f149b512231e666f67de0736eea2",
+  "ggml/include/gguf.h": "108cb431b4e2c04e1ff1f1f21a8588a019da7d1f24ceca610d0d1ff0e24769fa",
+  "common/common.cpp": "7be4759f7687b19a0fa30aef45e6dc1528fb31d6961160046562c1af1ad5cb06",
+  "common/sampling.cpp": "7d0a3f2d8573ac73dcb7972c03724602b6f0b8c5ee72d96f537ed3b5588cc251",
+  "src/llama-sampler.cpp": "4ebee0f29e27d356433811f6724959d4d96b89d968f6e38faa3747972bab00d2",
+  "src/llama-impl.h": "0ec91d06c40696ab53356e81a00096944b5298d692a029afea2a47da8aab5d3d",
+  "src/llama-impl.cpp": "4dfe550b2e60e378edc50fe8c558469a65f4b4e4d2226f14e5854c84d046a487",
+  "src/llama.cpp": "b848662663738a41888acbf803a7c6aac641ead31070b44d9ee6d7cc9c73b597",
+  "tools/server/server-context.cpp": "c0794a18f92cec6d0824a690e0e7b013fa7c740590deae61a93304ab09578458"
+}

@@ -1,0 +1,193 @@
+{
+  "observations": {
+    "physical_cu": 24,
+    "rotation_slowdown_pct": {
+      "repeat": {
+        "rotation-N1152-G1": 2.4924,
+        "rotation-N1152-G31": 8.3662,
+        "rotation-N2304-G1": 13.7132,
+        "rotation-N2304-G31": 8.3145,
+        "rotation-N576-G1": 8.0048,
+        "rotation-N576-G31": 5.2082
+      },
+      "timing": {
+        "rotation-N1152-G1": 6.1848,
+        "rotation-N1152-G31": 5.339,
+        "rotation-N2304-G1": 6.5592,
+        "rotation-N2304-G31": 1.8677,
+        "rotation-N576-G1": 2.259,
+        "rotation-N576-G31": 7.7947
+      }
+    }
+  },
+  "sources": {
+    "address": {
+      "file": "release/coverage/address.json",
+      "sha256": "379c709ea3b73dd639b102e075359a0ee499f0921322981e9ae6a4024f090ff5"
+    },
+    "architecture": {
+      "file": "repo/docs/RDNA1-5500XT-ARCHITECTURE.md",
+      "sha256": "404b7356ced4c2b5fdaac78da9f258e00aab1dd4e30355f3421e24964b5f35ce"
+    },
+    "arithmetic": {
+      "file": "arithmetic/README.md",
+      "sha256": "c3059abda32f868ea5b3ae3b585d3520bcfd43be743e7cf3fd97fe53da54f643"
+    },
+    "bench": {
+      "file": "repo/docs/BENCHMARKS.md",
+      "sha256": "26460add9f9334aee4b437ab199248cdcf09048d991674eb7a53cb09ec4ecbe2"
+    },
+    "bias-audit": {
+      "file": "bias-audit/README.md",
+      "sha256": "04a6f73af607cef0501c1813dda2e1f737237ca000bc51ee191ea02fb96cf589"
+    },
+    "blocked": {
+      "file": "../Neutrino-2/planning/Neutrino-2-Neon-100/Do-not-retry.md",
+      "sha256": "fa3d61111001875cb01e950c8ba2aa88c3ce99d0d8f3265fadee19c6df6447e2"
+    },
+    "cap-model": {
+      "file": "cap-model/README.md",
+      "sha256": "9293c7e1d2084f6339dd42ca89d535e1dbac97f297d0733ea1d4fd515f92399b"
+    },
+    "coop-only": {
+      "file": "coop-only/README.md",
+      "sha256": "5411f2de95af058cf6c68baf13e1515cb0c867fcc5f9532912650156eead0a5f"
+    },
+    "ctrl-msl": {
+      "file": "ctrl-msl/README.md",
+      "sha256": "44f4f3836762f3ef88642681d917419f523deb47bc74572e12ffdc214ced782d"
+    },
+    "cycle-attribution": {
+      "file": "cycle-attribution/README.md",
+      "sha256": "964c700e5fc0edd6cd130c075dde16b57ff1482a71a48a38a9f2d723931d98f9"
+    },
+    "display": {
+      "file": "repo/tools/display_smoothness_probe.py",
+      "sha256": "c7021f03fd7a0c253b10afb79e4954c2cde02469a4905cea78c8a10f282537a6"
+    },
+    "draft": {
+      "file": "build/b3/src/common/speculative.cpp",
+      "sha256": "5ccc2c3550e9159bc1a3456266824ef702f3b2ecfd757bd9560ed2d6c0ed585c"
+    },
+    "driver": {
+      "file": "driver/README.md",
+      "sha256": "4b17f617eb07f0ef91238adb7e3341dd5019730937ce7907a564934ba50fb775"
+    },
+    "eora": {
+      "file": "eora/README.md",
+      "sha256": "61e8acda62df07849816ddc24d874733a3dbfe65ae8657932566c26f8e49786d"
+    },
+    "eora-cpu": {
+      "file": "eora-cpu/README.md",
+      "sha256": "7df8b9f3dc8b42c9f5e55c136ded42dc378a621a30b5d36a497d94a1234b9515"
+    },
+    "fleet": {
+      "file": "release/guide.txt",
+      "sha256": "6d6b4701b6dc63871a81f3378dc60c8bd190d4f1475ed5ebbf07112072f9276e"
+    },
+    "grader": {
+      "file": "Grok Build/neutrino-2 grok 7/n2-247-grader/RESULT.md",
+      "sha256": "9ab1861d78a47c95c1e18e2cdf56eac568e75c1fde3b018a11933dcea1e42116"
+    },
+    "graph-route": {
+      "file": "graph-route/README.md",
+      "sha256": "f987baedbcd75edec10e102c7ff630eb3dba639d1c0ffa601a3e336fb4768b30"
+    },
+    "guards": {
+      "file": "guards/README.md",
+      "sha256": "58eccc89429c54823fae155411e3a0bdfcf76f6c60377e78291150bd0ce69c4b"
+    },
+    "host": {
+      "file": "driver/host.json",
+      "sha256": "e6bfd66febd9b8bd259082b94e8154a1288c428fde4624c38630922efd334936"
+    },
+    "host-submit": {
+      "file": "host-submit/README.md",
+      "sha256": "0c32d8055e09ae1d1ee2af8b5d57b042ba5353b286c62125f0f0d9b1847892a5"
+    },
+    "kv-attribution": {
+      "file": "kv-attribution/result.md",
+      "sha256": "461d633c66ac059c444d03136a8b2569c722427ab70aa1291850b4af29dacc32"
+    },
+    "kv-grid": {
+      "file": "kv-grid/README.md",
+      "sha256": "36a0af0c4165129f69cfb81b3ca76ae91c345430336c2e2dcb6b51533c1ea43f"
+    },
+    "kv-lifetime": {
+      "file": "kv-lifetime/result.md",
+      "sha256": "18b28241c77b538800d89cb6d1f4d0cdbf90b97920d57ccb8962d83d023234c8"
+    },
+    "kv-quality": {
+      "file": "kv-quality/result.md",
+      "sha256": "afe61ca78101b69084c9daf0b25cd2a04f44f63d0283d935d4da7e71be6f8a92"
+    },
+    "lineage": {
+      "file": "lineage/README.md",
+      "sha256": "df2919261e8f3ecac12837bf0a4286bd557acd120fca9a78b22ddd24faafc600"
+    },
+    "logits": {
+      "file": "logits/README.md",
+      "sha256": "e42f91723b46fc7ddf401b7c51b88d15d572990a45e06d890e222e4be396eb52"
+    },
+    "mask": {
+      "file": "mask/README.md",
+      "sha256": "983f9ead27f5a60f1d74c60d8fd6ff98b74349fe4bfa527becd511e055774b4c"
+    },
+    "memory": {
+      "file": "memory/README.md",
+      "sha256": "c91d944aa0ab14ee895265d02468772ca4092dd3f8fde9d8b11f586e638b4d75"
+    },
+    "model": {
+      "file": "build/b3/src/src/llama-model.cpp",
+      "sha256": "576acda988b14d2d2b68638f94b50a117b0e3f0c9349e5940a1ef9687d09924b"
+    },
+    "packed": {
+      "file": "packed/README.md",
+      "sha256": "2c90090867157a037bae2c00f9217fb5214e2adfc1701d6ad22a8c7c5b34a7c8"
+    },
+    "quality": {
+      "file": "Grok Build/agy-50b-eval/10-quality-guards.md",
+      "sha256": "3da5009a05e391dc6e8b0331740f13b4f25433fc540fdf401b87594a5f24b672"
+    },
+    "readiness": {
+      "file": "readiness/README.md",
+      "sha256": "8efc17f51d9c0473bc7910777f8f34a8dad565c6a3f45f32345475290626722f"
+    },
+    "repeat": {
+      "file": "radeon-timing/replication.json",
+      "sha256": "e07cafeea5729b1a053e8062bcb2d00714a56a65e1ffbf8fd8a25306ccdb8769"
+    },
+    "restoration": {
+      "file": "restoration/README.md",
+      "sha256": "8d1a3eb3f562c9ca80d17d45101881fdfb7b03a081c4649c4f1cacc9eaab35b3"
+    },
+    "rotation": {
+      "file": "build/b3/src/ggml/src/ggml-vulkan/vulkan-shaders/mul_mat_id_tb_rot.comp",
+      "sha256": "e3766fda377a781b93f0d61b871e832a170510f663c02a7e2ce62cc2ba7374d5"
+    },
+    "route-study": {
+      "file": "route-study/result.md",
+      "sha256": "1447af678a4156c842074b0d213a8dc1c1ec91cd92c1dfdc70e74770688abadb"
+    },
+    "runtime-transition": {
+      "file": "runtime-transition/README.md",
+      "sha256": "3ca1f239c6794efe564651838141616908f0b6955d1962d76e2399a9af503b7d"
+    },
+    "stage-launcher": {
+      "file": "stage-launcher/deliverable/README.md",
+      "sha256": "63f874043b11876381ac5e37631e3b160aa55308c568d49b10f455104432d661"
+    },
+    "tb": {
+      "file": "build/b3/src/ggml/src/ggml-vulkan/vulkan-shaders/mul_mat_id_tb.comp",
+      "sha256": "ec7da1c87e092614770f32db5137131673a970a01ae55aea2c31993cff1aa8ed"
+    },
+    "timing": {
+      "file": "radeon-timing/results.json",
+      "sha256": "5efc5dcdec8a9015c5e40c503da44bfee3d24ec812e4e06fb9626c262937061c"
+    },
+    "vulkan": {
+      "file": "build/b3/src/ggml/src/ggml-vulkan/ggml-vulkan.cpp",
+      "sha256": "7f37d6373da9b095f24b0904ffdbc8234f910c9130a1627442d6faf422168d7e"
+    }
+  }
+}

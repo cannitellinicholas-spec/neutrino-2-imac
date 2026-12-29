@@ -1,0 +1,36 @@
+{
+  "candidate_window_controls": {
+    "all_windows_correct": true,
+    "cloned_counters": true,
+    "independent_sort": true,
+    "owned_window": true,
+    "restored_counters": true,
+    "shifted_copy": true
+  },
+  "clone_skip": "PASS",
+  "coverage": {
+    "candidate_clones": 548,
+    "cases": 1056,
+    "continuations": 8448,
+    "control_clones": 1056,
+    "copied_xtc_id": 22,
+    "item_bytes": 12,
+    "large_skipped_rows": 200058,
+    "restores_each": 456,
+    "window_incorrect": 0,
+    "windows": 495
+  },
+  "library_paths_verified": true,
+  "sha256": {
+    "clone_skip.cpp": "2505be4e84b40c5cfcd7084e8c59f8a5d9097b0d1be8355f2fc261945c4447ea",
+    "control_server": "c0794a18f92cec6d0824a690e0e7b013fa7c740590deae61a93304ab09578458",
+    "libggml-base.1.2.0.dylib": "e24fe55c72559e8266589359e5c374d8ecbb9135d8aca2913d253ad51de82186",
+    "libllama-common.1.1.1.dylib": "2327ff8e803f4ebca4fc1c93ce92c4b1a7ad06cbceaf270aa384f1f11e66d47e",
+    "libllama.1.1.1.dylib": "cbe7eec265555026950b44a070452a8fdff322debe0e4e4fd0c21e076862109e",
+    "llama-sampler.cpp": "39fd57c060e6e6cfa33db15baefb0238cfa8cbfb2e95d1cb0778a578a8144918",
+    "sampling.cpp": "430d6c05af423a948f65960ad2634008e038aa76622dceb1e7c15be87a6147bb",
+    "test_clone_skip.py": "b621193dddf42e0edbc26d8ee7744d8bb0dbafc1b47a0e52cf8eade05f93e25c",
+    "test_server": "aaccc8e02dd0aef572dcb4f7850708b2757fca714d54c58ebf16d808693b3228"
+  },
+  "test": "T072"
+}

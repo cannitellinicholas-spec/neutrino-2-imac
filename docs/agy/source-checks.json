@@ -1,0 +1,30 @@
+{
+  "counts": {
+    "index only": 111,
+    "off_assignment": 137,
+    "reference only": 26,
+    "reviewed": 125
+  },
+  "hashes": {
+    "agy-50b-eval/13-reconcile-grok7.md": "320438b31e88df1aa0d9c61eb0a2e37769154d553c2a8b616ceb7d0d206473ab",
+    "agy-50b-eval/14-coverage-after-09.md": "0de034f1b5ae6989324589cfba4adfcce423b5814e0ffaa2066e8bc0e3226272",
+    "grok-agy25/Do-not-retry.md": "fa3d61111001875cb01e950c8ba2aa88c3ce99d0d8f3265fadee19c6df6447e2",
+    "neutrino-2 Grok 8/VERDICTS.md": "202923cd636cb381e682ecf41aed2d30652870882bc55e292789274d6c7e2374",
+    "neutrino-2 grok 2/verdicts.json": "4b598dd61d9fa36a5d3aa6842d99ea0ece689b388ea46c276d8af03af0f982ff",
+    "neutrino-2 grok 3/RANKING.md": "6055343a1c7841bd6609c05a96faab6366bbf77359718d86c2eb39651c7f564f",
+    "neutrino-2 grok 3/evidence/Do-not-retry.md": "fa3d61111001875cb01e950c8ba2aa88c3ce99d0d8f3265fadee19c6df6447e2",
+    "neutrino-2 grok 7/EVALUATION.md": "c5521915279c1b4ceb462363493bcc4ac259089e3d944df2c1febdec50929ef3",
+    "neutrino-2 grok 7/source-catalog/CATALOG.json": "4657a35356c6e63fa9cf3f43639d9267fe6e84f91343422c3545449da907abaf",
+    "neutrino-2 grok 7/source-catalog/REPORT.md": "6feb4865d1bde3d763ce29bd8ee0b20c3ea58aa0bd00d1b8a7dce5cb3ed2d781"
+  },
+  "register": {
+    "NEUTRINO2-ARCHAEOLOGY-INVENTORY.md": "16c50d2e46af0d821b6809a7fd72dcedfca5536e3a2a3ae352a6bbf3eb2438db",
+    "manifest.json": "10e87342507b720d7fb6b24aa6fe2f2741a554822625de43cb6853717af5a92e"
+  },
+  "scanned": {
+    "binary": 42,
+    "copied_inventory": 4,
+    "symlink": 438,
+    "text": 622
+  }
+}

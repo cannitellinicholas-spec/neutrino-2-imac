@@ -1,0 +1,37 @@
+--- a/ggml/src/ggml-vulkan/vulkan-shaders/mul_mat_id_tb.comp
++++ b/ggml/src/ggml-vulkan/vulkan-shaders/mul_mat_id_tb.comp
+@@ -101,6 +101,11 @@
+             const uint id    = data_map[p.map_rows + group*NV + min(v, n - 1)];
+             y_off[v] = (id >> 16)*p.y_stride_token + (id & 0xFFFF)*p.y_stride_used;
+         }
++    } else if (group < p.n_used) {
++        // Token zero covers every group of the current single-token dispatch.
++        a = data_ids[group];
++        y_off[0] = group*p.y_stride_used;
++        d_off0   = group*p.d_stride_used;
+     } else {
+         const uint token = group / p.n_used;
+         const uint used  = group - token*p.n_used;
+--- a/ggml/src/ggml-vulkan/vulkan-shaders/mul_mat_id_tb_rot.comp
++++ b/ggml/src/ggml-vulkan/vulkan-shaders/mul_mat_id_tb_rot.comp
+@@ -44,8 +44,18 @@
+ 
+ void main() {
+     const uint id    = gl_LocalInvocationIndex;
+-    const uint token = gl_WorkGroupID.x / p.n_b;
+-    const uint b_off = token*p.b_stride_token + (gl_WorkGroupID.x - token*p.n_b)*p.b_stride_used;
++    const uint group = gl_WorkGroupID.x;
++    uint b_off;
++    if (p.n_b == 1u) {
++        // Includes the NF projection whose used-vector stride is zero.
++        b_off = group*p.b_stride_token;
++    } else if (p.b_stride_token == p.n_b*p.b_stride_used) {
++        b_off = group*p.b_stride_used;
++    } else {
++        // Padded and permuted layouts keep the general address calculation.
++        const uint token = group / p.n_b;
++        b_off = token*p.b_stride_token + (group - token*p.n_b)*p.b_stride_used;
++    }
+     const uint y_off = gl_WorkGroupID.x*p.y_stride;
+ 
+     for (uint i = id; i < N; i += WG) {

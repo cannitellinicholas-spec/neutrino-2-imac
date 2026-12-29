@@ -1,6 +1,6 @@
 # Neutrino-2 iMac · Linux software Vulkan comparison
 
-**Retain NV32/BLOCK4 on the tested Linux CPU path.** NV8/BLOCK2 took 9.45% to 38.39% longer across ten host and workload combinations. NV32 won all 60 paired blocks. These runs exercised the two shader specializations directly through Mesa Lavapipe. The iMac dispatch selector, Radeon hardware, complete model, and generation quality are outside this experiment.
+**Retain NV32/BLOCK4 on the tested Linux CPU path.** NV8/BLOCK2 took 9.45% to 38.39% longer across twelve host and workload combinations. NV32 won all 72 paired blocks. These runs exercised the two shader specializations directly through Mesa Lavapipe. The iMac dispatch selector, Radeon hardware, complete model, and generation quality are outside this experiment.
 
 ## Results
 
@@ -12,6 +12,8 @@ Each time is the median of six pair means in milliseconds. The change column is 
 | i9-13900KF | 8 | 2304 | even | 321.50 | 444.27 | +38.39% |
 | i9-13900KF | 16 | 1152 | even | 191.51 | 230.54 | +20.48% |
 | i9-13900KF | 16 | 1152 | skew | 197.82 | 254.88 | +28.89% |
+| i9-13900KF | 16 | 2304 | even | 374.88 | 446.22 | +19.11% |
+| i9-13900KF | 16 | 2304 | skew | 393.70 | 500.89 | +27.23% |
 | i9-10900 | 8 | 1152 | even | 108.85 | 135.22 | +24.40% |
 | i9-10900 | 8 | 2304 | even | 210.95 | 260.93 | +23.69% |
 | i9-10900 | 16 | 1152 | even | 122.17 | 134.20 | +9.45% |
@@ -19,14 +21,14 @@ Each time is the median of six pair means in milliseconds. The change column is 
 | i9-10900 | 16 | 2304 | even | 235.96 | 261.32 | +10.73% |
 | i9-10900 | 16 | 2304 | skew | 250.01 | 296.78 | +18.18% |
 
-The i9-13900KF 16-expert, 2304-column run was deferred for a shared host reservation. Each measured host and layout had one six-block run. Background work varied. Compare alternatives within each block and avoid ranking hosts from these readings.
+The v12.5 dataset preserves the five original v12.0 runs and adds the i9-13900KF 16-expert, 2304-column run completed after a shared host reservation. This added run uses the same v12.0 modules and harness. Each measured host and layout had one six-block run. Background work varied. Compare alternatives within each block and avoid ranking hosts from these readings.
 
 ## What ran
 
-- Five Linux processes on 28 December 2026 EST used the same executable and Mesa driver hashes. CPU 31 on the 13900KF was an efficiency core. CPU 19 on the 10900 shared a physical core with logical CPU 9. Both siblings were idle at admission and outside the dedicated CPU model affinity. Each test ran on one logical CPU at nice 19 with one Lavapipe worker. The graphics driver was forced to Lavapipe and checked at runtime. No generation servers, weights or device settings changed.
+- Six Linux processes on 28 December 2026 EST used the same executable and Mesa driver hashes. CPU 31 on the 13900KF was an efficiency core. CPU 19 on the 10900 shared a physical core with logical CPU 9. Both siblings were idle at admission and outside the dedicated CPU model affinity. Each test ran on one logical CPU at nice 19 with one Lavapipe worker. The graphics driver was forced to Lavapipe and checked at runtime. No generation servers, weights or device settings changed.
 - The test used synthetic packed weights, 2304 output rows, 32 tokens, eight routes per token and 128 possible experts. The narrow input has eight vectors per token and the wide input has one. For even routing each active expert received the same number of assignments. Skew routing gave four experts 32 each, eight experts 11 each and four experts 10 each. Within each 16-expert pair the six immutable input buffers were compared byte for byte. Only route IDs differed.
 - A used NV32/BLOCK4 and B used NV8/BLOCK2. The test performed two warmups per arm before alternating ABBA and BAAB three times. Each timing covered command submission, expert counting, the compute barrier, the grouped multiply and the queue wait. Preparation, shader compilation, poisoning and validation were outside the timer. Durations in the raw logs are nanoseconds.
-- Every submission, including warmups, rechecked input bytes, route membership, uniqueness, map padding, guard bytes and the complete output against an independent scalar decoder. All **165,150,720** comparisons of 32-bit floating point words passed across 280 submissions. The count includes repeated checks over the same synthetic inputs. The 150 malformed-log controls test the reader separately.
+- Every submission, including warmups, rechecked input bytes, route membership, uniqueness, map padding, guard bytes and the complete output against an independent scalar decoder. All **198,180,864** comparisons of 32-bit floating point words passed across 336 submissions. The count includes repeated checks over the same synthetic inputs. The 180 malformed-log controls test the reader separately.
 
 ## Replay
 

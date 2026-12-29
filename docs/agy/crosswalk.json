@@ -1,0 +1,4837 @@
+[
+  {
+    "batch": null,
+    "coverage": "index only",
+    "groks": {},
+    "id": "N2-001",
+    "inventory_line": 27,
+    "original_status": "Yes",
+    "other_references": [],
+    "owner": "T001",
+    "reconsider": false,
+    "title": "Convert neutrino-2-server.weights (not mac.weights) via --mode packed"
+  },
+  {
+    "batch": "50A",
+    "coverage": "reviewed",
+    "groks": {
+      "G2": {
+        "row": 22,
+        "source": "neutrino-2 grok 2/verdicts.json",
+        "verdict": "diagnostic_only"
+      },
+      "G8": {
+        "row": 55,
+        "source": "neutrino-2 Grok 8/VERDICTS.md",
+        "verdict": "DIAGNOSTIC"
+      }
+    },
+    "id": "N2-002",
+    "inventory_line": 28,
+    "original_status": "No",
+    "other_references": [],
+    "owner": "T001",
+    "reconsider": false,
+    "title": "Dense 18.6 GB GGUF correctness baseline (--mode dense)"
+  },
+  {
+    "batch": "50A",
+    "coverage": "reviewed",
+    "groks": {
+      "G2": {
+        "row": 21,
+        "source": "neutrino-2 grok 2/verdicts.json",
+        "verdict": "diagnostic_only"
+      },
+      "G8": {
+        "row": 54,
+        "source": "neutrino-2 Grok 8/VERDICTS.md",
+        "verdict": "DIAGNOSTIC"
+      }
+    },
+    "id": "N2-003",
+    "inventory_line": 29,
+    "original_status": "No",
+    "other_references": [],
+    "owner": "T001",
+    "reconsider": false,
+    "title": "Official Fermion Metal 4 runtime oracle on MacBook"
+  },
+  {
+    "batch": null,
+    "coverage": "index only",
+    "groks": {},
+    "id": "N2-004",
+    "inventory_line": 30,
+    "original_status": "Yes",
+    "other_references": [],
+    "owner": "T001",
+    "reconsider": false,
+    "title": "Store large GGUF artifacts & Route B build on external SSD"
+  },
+  {
+    "batch": null,
+    "coverage": "index only",
+    "groks": {},
+    "id": "N2-005",
+    "inventory_line": 31,
+    "original_status": "Yes",
+    "other_references": [],
+    "owner": "T002",
+    "reconsider": false,
+    "title": "Base patch llama.cpp-neutrino2.patch (ggml_mul_mat_id_tb)"
+  },
+  {
+    "batch": null,
+    "coverage": "index only",
+    "groks": {},
+    "id": "N2-006",
+    "inventory_line": 32,
+    "original_status": "Yes",
+    "other_references": [],
+    "owner": "T002",
+    "reconsider": false,
+    "title": "opt-1-merged-ops.patch (merged inkling2 custom ops)"
+  },
+  {
+    "batch": null,
+    "coverage": "index only",
+    "groks": {},
+    "id": "N2-007",
+    "inventory_line": 33,
+    "original_status": "Yes",
+    "other_references": [],
+    "owner": "T002",
+    "reconsider": false,
+    "title": "opt-2-expert-shader.patch (expert grouping / count_experts)"
+  },
+  {
+    "batch": null,
+    "coverage": "index only",
+    "groks": {},
+    "id": "N2-008",
+    "inventory_line": 34,
+    "original_status": "Yes",
+    "other_references": [],
+    "owner": "T002",
+    "reconsider": false,
+    "title": "opt-3-native-bits.patch (inkling2_nf & inkling2_unsort)"
+  },
+  {
+    "batch": null,
+    "coverage": "index only",
+    "groks": {},
+    "id": "N2-009",
+    "inventory_line": 35,
+    "original_status": "Yes",
+    "other_references": [],
+    "owner": "T002",
+    "reconsider": false,
+    "title": "opt-4-merged-bias.patch (inkling2_bias & inkling2_clip, shmem)"
+  },
+  {
+    "batch": null,
+    "coverage": "index only",
+    "groks": {},
+    "id": "N2-010",
+    "inventory_line": 36,
+    "original_status": "Yes",
+    "other_references": [],
+    "owner": "T002",
+    "reconsider": false,
+    "title": "opt-5-decoder.patch (WAR sync barriers + trellis safety)"
+  },
+  {
+    "batch": null,
+    "coverage": "index only",
+    "groks": {},
+    "id": "N2-011",
+    "inventory_line": 37,
+    "original_status": "Yes",
+    "other_references": [],
+    "owner": "T003",
+    "reconsider": false,
+    "title": "opt-6-control-gates.patch (ctrl_down / ctrl_down1 / ctrl_gate, WG=96)"
+  },
+  {
+    "batch": null,
+    "coverage": "index only",
+    "groks": {},
+    "id": "N2-012",
+    "inventory_line": 38,
+    "original_status": "Yes",
+    "other_references": [],
+    "owner": "T003",
+    "reconsider": false,
+    "title": "opt-7-parallel-attention.patch (inkling2_mix Stage 2 & conv)"
+  },
+  {
+    "batch": null,
+    "coverage": "index only",
+    "groks": {},
+    "id": "N2-013",
+    "inventory_line": 39,
+    "original_status": "Partial",
+    "other_references": [],
+    "owner": "T003",
+    "reconsider": false,
+    "title": "opt-8-cache-lines.patch — NF portion (STEP=64, 4 KiB table_h)"
+  },
+  {
+    "batch": "50A",
+    "coverage": "reviewed",
+    "groks": {
+      "G2": {
+        "row": 47,
+        "source": "neutrino-2 grok 2/verdicts.json",
+        "verdict": "drop"
+      },
+      "G8": {
+        "row": 34,
+        "source": "neutrino-2 Grok 8/VERDICTS.md",
+        "verdict": "CLOSE"
+      }
+    },
+    "id": "N2-014",
+    "inventory_line": 40,
+    "original_status": "No",
+    "other_references": [],
+    "owner": "T003",
+    "reconsider": true,
+    "title": "opt-8-cache-lines.patch — TB portion (HEAD=16, STEPS=16 on NV>8)"
+  },
+  {
+    "batch": null,
+    "coverage": "index only",
+    "groks": {},
+    "id": "N2-015",
+    "inventory_line": 41,
+    "original_status": "Yes",
+    "other_references": [],
+    "owner": "T003",
+    "reconsider": false,
+    "title": "opt-9-submissions.patch (growing nodes_per_submit 25->400)"
+  },
+  {
+    "batch": null,
+    "coverage": "index only",
+    "groks": {},
+    "id": "N2-016",
+    "inventory_line": 42,
+    "original_status": "Yes",
+    "other_references": [],
+    "owner": "T003",
+    "reconsider": false,
+    "title": "opt-10-small-batches.patch Path A (tb_few NV=8 + NF multi-size)"
+  },
+  {
+    "batch": null,
+    "coverage": "index only",
+    "groks": {},
+    "id": "N2-017",
+    "inventory_line": 43,
+    "original_status": "Yes",
+    "other_references": [],
+    "owner": "T003",
+    "reconsider": false,
+    "title": "draft-head.patch (official Fermion DFlash/DSpark drafter)"
+  },
+  {
+    "batch": "50A",
+    "coverage": "reviewed",
+    "groks": {
+      "G2": {
+        "row": 30,
+        "source": "neutrino-2 grok 2/verdicts.json",
+        "verdict": "diagnostic_only"
+      },
+      "G8": {
+        "row": 75,
+        "source": "neutrino-2 Grok 8/VERDICTS.md",
+        "verdict": "OPEN-MEMORY"
+      }
+    },
+    "id": "N2-018",
+    "inventory_line": 44,
+    "original_status": "No",
+    "other_references": [],
+    "owner": "T004",
+    "reconsider": false,
+    "title": "Fable VRAM margin GGML_VRAM_MARGIN_MB=434 (fallback 3478)"
+  },
+  {
+    "batch": "25",
+    "coverage": "reviewed",
+    "groks": {
+      "G3": {
+        "row": 30,
+        "source": "neutrino-2 grok 3/RANKING.md",
+        "verdict": "drop"
+      }
+    },
+    "id": "N2-019",
+    "inventory_line": 45,
+    "original_status": "No",
+    "other_references": [],
+    "owner": "T004",
+    "reconsider": true,
+    "title": "GGML_VK_DISABLE_HOST_VISIBLE_VIDMEM=1"
+  },
+  {
+    "batch": "50A",
+    "coverage": "reviewed",
+    "groks": {
+      "G2": {
+        "row": 31,
+        "source": "neutrino-2 grok 2/verdicts.json",
+        "verdict": "diagnostic_only"
+      },
+      "G8": {
+        "row": 76,
+        "source": "neutrino-2 Grok 8/VERDICTS.md",
+        "verdict": "OPEN-MEMORY"
+      }
+    },
+    "id": "N2-020",
+    "inventory_line": 46,
+    "original_status": "Partial",
+    "other_references": [],
+    "owner": "T004",
+    "reconsider": false,
+    "title": "Never use ALLOW_SYSMEM_FALLBACK / PREFER_HOST_MEMORY / --swa-full"
+  },
+  {
+    "batch": "50A",
+    "coverage": "reviewed",
+    "groks": {
+      "G2": {
+        "row": 32,
+        "source": "neutrino-2 grok 2/verdicts.json",
+        "verdict": "diagnostic_only"
+      },
+      "G8": {
+        "row": 77,
+        "source": "neutrino-2 Grok 8/VERDICTS.md",
+        "verdict": "OPEN-MEMORY"
+      }
+    },
+    "id": "N2-021",
+    "inventory_line": 47,
+    "original_status": "No",
+    "other_references": [],
+    "owner": "T004",
+    "reconsider": false,
+    "title": "Pass -fitt 0 if -fit is ever enabled"
+  },
+  {
+    "batch": "50A",
+    "coverage": "reviewed",
+    "groks": {
+      "G2": {
+        "row": 51,
+        "source": "neutrino-2 grok 2/verdicts.json",
+        "verdict": "drop"
+      },
+      "G8": {
+        "row": 49,
+        "source": "neutrino-2 Grok 8/VERDICTS.md",
+        "verdict": "CLOSE"
+      }
+    },
+    "id": "N2-022",
+    "inventory_line": 48,
+    "original_status": "Partial",
+    "other_references": [],
+    "owner": "T004",
+    "reconsider": true,
+    "title": "n_outputs_max=1 fallback in llama-bench / llama-completion"
+  },
+  {
+    "batch": null,
+    "coverage": "index only",
+    "groks": {},
+    "id": "N2-023",
+    "inventory_line": 49,
+    "original_status": "Yes",
+    "other_references": [],
+    "owner": "T005",
+    "reconsider": false,
+    "title": "Fable Phase 0/1 Route B dense_bias_mask() peak formula & S1-S7 spillover gates"
+  },
+  {
+    "batch": null,
+    "coverage": "index only",
+    "groks": {},
+    "id": "N2-024",
+    "inventory_line": 50,
+    "original_status": "No",
+    "other_references": [],
+    "owner": "T005",
+    "reconsider": false,
+    "title": "Fable Phase 0/1 F16/F16 @ 32K/ub512 negative spillover detector test"
+  },
+  {
+    "batch": "50A",
+    "coverage": "reviewed",
+    "groks": {
+      "G2": {
+        "row": 19,
+        "source": "neutrino-2 grok 2/verdicts.json",
+        "verdict": "diagnostic_only"
+      },
+      "G8": {
+        "row": 50,
+        "source": "neutrino-2 Grok 8/VERDICTS.md",
+        "verdict": "DIAGNOSTIC"
+      }
+    },
+    "id": "N2-025",
+    "inventory_line": 51,
+    "original_status": "Partial",
+    "other_references": [],
+    "owner": "T005",
+    "reconsider": true,
+    "title": "Opus Phase 0/1 verification: no 2-bit NF path + pos 8,192 log-scale test + TB-X/TB-S/global-to-SWA probes"
+  },
+  {
+    "batch": "50A",
+    "coverage": "reviewed",
+    "groks": {
+      "G2": {
+        "row": 23,
+        "source": "neutrino-2 grok 2/verdicts.json",
+        "verdict": "diagnostic_only"
+      },
+      "G8": {
+        "row": 56,
+        "source": "neutrino-2 Grok 8/VERDICTS.md",
+        "verdict": "DIAGNOSTIC"
+      }
+    },
+    "id": "N2-026",
+    "inventory_line": 52,
+    "original_status": "Yes",
+    "other_references": [],
+    "owner": "T005",
+    "reconsider": false,
+    "title": "Opus Phase 0/1 NaN output pre-fill + fixed seeds + not_supported==0 + repetition detector"
+  },
+  {
+    "batch": "50A",
+    "coverage": "reviewed",
+    "groks": {
+      "G2": {
+        "row": 24,
+        "source": "neutrino-2 grok 2/verdicts.json",
+        "verdict": "diagnostic_only"
+      },
+      "G8": {
+        "row": 57,
+        "source": "neutrino-2 Grok 8/VERDICTS.md",
+        "verdict": "DIAGNOSTIC"
+      }
+    },
+    "id": "N2-027",
+    "inventory_line": 53,
+    "original_status": "Partial",
+    "other_references": [],
+    "owner": "T005",
+    "reconsider": false,
+    "title": "Opus Phase 0/1 invalid_nmse_floor (< 1e-5 check for random int8)"
+  },
+  {
+    "batch": null,
+    "coverage": "index only",
+    "groks": {},
+    "id": "N2-028",
+    "inventory_line": 54,
+    "original_status": "No",
+    "other_references": [],
+    "owner": "T006",
+    "reconsider": true,
+    "title": "Opus Phase 0/1 A-B-B-A 120s cooldown + slowest-buffer >=80% median + ggml_inkling2_rot 576-tile debug op"
+  },
+  {
+    "batch": null,
+    "coverage": "index only",
+    "groks": {},
+    "id": "N2-029",
+    "inventory_line": 55,
+    "original_status": "Yes",
+    "other_references": [],
+    "owner": "T006",
+    "reconsider": false,
+    "title": "Opus Phase 0/1 dual-display CAMetalLayer + CGWindowListCopyWindowInfo smoothness probe"
+  },
+  {
+    "batch": "50A",
+    "coverage": "reviewed",
+    "groks": {
+      "G2": {
+        "row": 18,
+        "source": "neutrino-2 grok 2/verdicts.json",
+        "verdict": "undetermined"
+      },
+      "G8": {
+        "row": 58,
+        "source": "neutrino-2 Grok 8/VERDICTS.md",
+        "verdict": "CLOSE"
+      }
+    },
+    "id": "N2-030",
+    "inventory_line": 56,
+    "original_status": "Partial",
+    "other_references": [],
+    "owner": "T006",
+    "reconsider": false,
+    "title": "Opus Phase 0/1 code-less 0-code check: NV/BLOCK/max_nodes 100/32/8 sweep"
+  },
+  {
+    "batch": null,
+    "coverage": "index only",
+    "groks": {},
+    "id": "N2-031",
+    "inventory_line": 57,
+    "original_status": "Yes",
+    "other_references": [],
+    "owner": "T006",
+    "reconsider": false,
+    "title": "Fable Phase 0/1 Route B patch 0090 ggml_metal_vram_stats & Route A ggml_vk_iokit_vram_free"
+  },
+  {
+    "batch": null,
+    "coverage": "index only",
+    "groks": {},
+    "id": "N2-032",
+    "inventory_line": 58,
+    "original_status": "Yes",
+    "other_references": [],
+    "owner": "T006",
+    "reconsider": true,
+    "title": "ToshLLM Route B baseline (engeldlgado/toshllm, GPLv3) reference build"
+  },
+  {
+    "batch": null,
+    "coverage": "index only",
+    "groks": {},
+    "id": "N2-033",
+    "inventory_line": 59,
+    "original_status": "Yes",
+    "other_references": [],
+    "owner": "T007",
+    "reconsider": false,
+    "title": "Stage 1 pure-GLSL dot4_i8 signed bitfieldExtract fallback"
+  },
+  {
+    "batch": "50A",
+    "coverage": "reviewed",
+    "groks": {
+      "G2": {
+        "row": 33,
+        "source": "neutrino-2 grok 2/verdicts.json",
+        "verdict": "already_covered"
+      },
+      "G8": {
+        "row": 59,
+        "source": "neutrino-2 Grok 8/VERDICTS.md",
+        "verdict": "DIAGNOSTIC"
+      }
+    },
+    "id": "N2-034",
+    "inventory_line": 60,
+    "original_status": "Yes",
+    "other_references": [],
+    "owner": "T007",
+    "reconsider": false,
+    "title": "Dual SPIR-V builds (*_dot vs pure-GLSL zero DotProduct leakage)"
+  },
+  {
+    "batch": "50A",
+    "coverage": "reviewed",
+    "groks": {
+      "G2": {
+        "row": 34,
+        "source": "neutrino-2 grok 2/verdicts.json",
+        "verdict": "already_covered"
+      },
+      "G8": {
+        "row": 60,
+        "source": "neutrino-2 Grok 8/VERDICTS.md",
+        "verdict": "DIAGNOSTIC"
+      }
+    },
+    "id": "N2-035",
+    "inventory_line": 61,
+    "original_status": "Yes",
+    "other_references": [],
+    "owner": "T007",
+    "reconsider": false,
+    "title": "V9 uint16_t trellis hash (v_mul_lo_u16) + unpackSnorm4x8 + FP32 dot"
+  },
+  {
+    "batch": null,
+    "coverage": "reference only",
+    "groks": {},
+    "id": "N2-036",
+    "inventory_line": 62,
+    "original_status": "No",
+    "other_references": [
+      {
+        "range": true,
+        "row": 24,
+        "source": "agy-50b-eval/03-tb-experts.md"
+      }
+    ],
+    "owner": "T008",
+    "reconsider": false,
+    "title": "V1-V3 dead-end: TB 16 KiB shared vec4 codebook_f[1024] (AHEAD=2/3)"
+  },
+  {
+    "batch": null,
+    "coverage": "reference only",
+    "groks": {},
+    "id": "N2-037",
+    "inventory_line": 63,
+    "original_status": "No",
+    "other_references": [
+      {
+        "range": true,
+        "row": 24,
+        "source": "agy-50b-eval/03-tb-experts.md"
+      }
+    ],
+    "owner": "T008",
+    "reconsider": false,
+    "title": "Dead-end: TB uvec2 codebook_h + AHEAD=4 prefetch"
+  },
+  {
+    "batch": null,
+    "coverage": "reference only",
+    "groks": {},
+    "id": "N2-038",
+    "inventory_line": 64,
+    "original_status": "No",
+    "other_references": [
+      {
+        "range": true,
+        "row": 24,
+        "source": "agy-50b-eval/03-tb-experts.md"
+      }
+    ],
+    "owner": "T008",
+    "reconsider": false,
+    "title": "V4 dead-end: TB uint codebook[1024] (4 KiB) + carryless neg + unpackSnorm4x8(w)"
+  },
+  {
+    "batch": null,
+    "coverage": "reference only",
+    "groks": {},
+    "id": "N2-039",
+    "inventory_line": 65,
+    "original_status": "No",
+    "other_references": [
+      {
+        "range": true,
+        "row": 24,
+        "source": "agy-50b-eval/03-tb-experts.md"
+      }
+    ],
+    "owner": "T008",
+    "reconsider": false,
+    "title": "V5 dead-end: TB 0 KiB LDS (direct data_codebook L1 reads)"
+  },
+  {
+    "batch": null,
+    "coverage": "reference only",
+    "groks": {},
+    "id": "N2-040",
+    "inventory_line": 66,
+    "original_status": "No",
+    "other_references": [
+      {
+        "range": true,
+        "row": 24,
+        "source": "agy-50b-eval/03-tb-experts.md"
+      }
+    ],
+    "owner": "T008",
+    "reconsider": false,
+    "title": "V6/V8 dead-end: TB f16vec4 codebook_h16 for ALL NV > 1 (incl. tb_few)"
+  },
+  {
+    "batch": null,
+    "coverage": "index only",
+    "groks": {},
+    "id": "N2-041",
+    "inventory_line": 67,
+    "original_status": "Yes",
+    "other_references": [],
+    "owner": "T008",
+    "reconsider": false,
+    "title": "V9 hybrid LDS/VGPR codebook (uvec2 NV<=8, f16vec4 NV>8)"
+  },
+  {
+    "batch": "50A",
+    "coverage": "reviewed",
+    "groks": {
+      "G2": {
+        "row": 35,
+        "source": "neutrino-2 grok 2/verdicts.json",
+        "verdict": "already_covered"
+      },
+      "G8": {
+        "row": 61,
+        "source": "neutrino-2 Grok 8/VERDICTS.md",
+        "verdict": "DIAGNOSTIC"
+      }
+    },
+    "id": "N2-042",
+    "inventory_line": 68,
+    "original_status": "Yes",
+    "other_references": [],
+    "owner": "T009",
+    "reconsider": false,
+    "title": "tb_few guarded LDS reductions (if (v < n))"
+  },
+  {
+    "batch": null,
+    "coverage": "index only",
+    "groks": {},
+    "id": "N2-043",
+    "inventory_line": 69,
+    "original_status": "Yes",
+    "other_references": [],
+    "owner": "T009",
+    "reconsider": false,
+    "title": "V9 split_few=4 vs split_few=min(split,2) A/B"
+  },
+  {
+    "batch": null,
+    "coverage": "index only",
+    "groks": {},
+    "id": "N2-044",
+    "inventory_line": 70,
+    "original_status": "Yes",
+    "other_references": [],
+    "owner": "T009",
+    "reconsider": false,
+    "title": "Opus V10 v9_timing_only.patch feasibility gate"
+  },
+  {
+    "batch": null,
+    "coverage": "index only",
+    "groks": {},
+    "id": "N2-045",
+    "inventory_line": 71,
+    "original_status": "Yes",
+    "other_references": [],
+    "owner": "T009",
+    "reconsider": false,
+    "title": "Opus V10 mul_mat_id_tb_v10.comp (F32 data_y + biased uint8 cb[1024] + u16vec2 hash)"
+  },
+  {
+    "batch": "50A",
+    "coverage": "reviewed",
+    "groks": {
+      "G2": {
+        "row": 36,
+        "source": "neutrino-2 grok 2/verdicts.json",
+        "verdict": "already_covered"
+      },
+      "G8": {
+        "row": 62,
+        "source": "neutrino-2 Grok 8/VERDICTS.md",
+        "verdict": "CLOSE"
+      }
+    },
+    "id": "N2-046",
+    "inventory_line": 72,
+    "original_status": "Yes",
+    "other_references": [],
+    "owner": "T009",
+    "reconsider": false,
+    "title": "FORCE_UNIFORM=1 scalar-broadcast define on mul_mat_id_tb"
+  },
+  {
+    "batch": null,
+    "coverage": "index only",
+    "groks": {},
+    "id": "N2-047",
+    "inventory_line": 73,
+    "original_status": "Yes",
+    "other_references": [],
+    "owner": "T009",
+    "reconsider": false,
+    "title": "V10 tb_grouped BLOCK=8 -> 4"
+  },
+  {
+    "batch": null,
+    "coverage": "reference only",
+    "groks": {},
+    "id": "N2-048",
+    "inventory_line": 74,
+    "original_status": "No",
+    "other_references": [
+      {
+        "range": false,
+        "row": 24,
+        "source": "agy-50b-eval/03-tb-experts.md"
+      },
+      {
+        "range": false,
+        "row": 87,
+        "source": "grok-agy25/verdicts/N2-060.md"
+      },
+      {
+        "range": false,
+        "row": 118,
+        "source": "grok-agy25/verdicts/N2-060.md"
+      },
+      {
+        "range": false,
+        "row": 137,
+        "source": "grok-agy25/verdicts/N2-072.md"
+      },
+      {
+        "range": false,
+        "row": 87,
+        "source": "neutrino-2 grok 3/evidence/verdicts/N2-060.md"
+      },
+      {
+        "range": false,
+        "row": 118,
+        "source": "neutrino-2 grok 3/evidence/verdicts/N2-060.md"
+      },
+      {
+        "range": false,
+        "row": 137,
+        "source": "neutrino-2 grok 3/evidence/verdicts/N2-072.md"
+      }
+    ],
+    "owner": "T009",
+    "reconsider": false,
+    "title": "V10 tb_few orig (NV=8, SPLIT=2, BLOCK=1)"
+  },
+  {
+    "batch": null,
+    "coverage": "index only",
+    "groks": {},
+    "id": "N2-049",
+    "inventory_line": 75,
+    "original_status": "No",
+    "other_references": [],
+    "owner": "T010",
+    "reconsider": false,
+    "title": "V10.1 ablation C1: tb_few NV=4, SPLIT=1, BLOCK=1"
+  },
+  {
+    "batch": null,
+    "coverage": "index only",
+    "groks": {},
+    "id": "N2-050",
+    "inventory_line": 76,
+    "original_status": "No",
+    "other_references": [],
+    "owner": "T010",
+    "reconsider": false,
+    "title": "V10.1 ablation C2: tb_few NV=4, SPLIT=2, BLOCK=1"
+  },
+  {
+    "batch": "50A",
+    "coverage": "reviewed",
+    "groks": {
+      "G2": {
+        "row": 42,
+        "source": "neutrino-2 grok 2/verdicts.json",
+        "verdict": "drop"
+      },
+      "G8": {
+        "row": 43,
+        "source": "neutrino-2 Grok 8/VERDICTS.md",
+        "verdict": "CLOSE"
+      }
+    },
+    "id": "N2-051",
+    "inventory_line": 77,
+    "original_status": "No",
+    "other_references": [],
+    "owner": "T010",
+    "reconsider": true,
+    "title": "V10.1 ablation C3/C4: ungrouped NV=1 for n_tokens <= 4 (+ pure opt-9)"
+  },
+  {
+    "batch": null,
+    "coverage": "index only",
+    "groks": {},
+    "id": "N2-052",
+    "inventory_line": 78,
+    "original_status": "Yes",
+    "other_references": [],
+    "owner": "T010",
+    "reconsider": false,
+    "title": "V10.1 Winner: tb_few NV=4, SPLIT=1, BLOCK=2 + pure opt-9"
+  },
+  {
+    "batch": null,
+    "coverage": "index only",
+    "groks": {},
+    "id": "N2-053",
+    "inventory_line": 79,
+    "original_status": "No",
+    "other_references": [],
+    "owner": "T010",
+    "reconsider": false,
+    "title": "V10.1 ablation C6: tb_few NV=4, SPLIT=1, BLOCK=4"
+  },
+  {
+    "batch": "50A",
+    "coverage": "reviewed",
+    "groks": {
+      "G2": {
+        "row": 12,
+        "source": "neutrino-2 grok 2/verdicts.json",
+        "verdict": "undetermined"
+      },
+      "G8": {
+        "row": 38,
+        "source": "neutrino-2 Grok 8/VERDICTS.md",
+        "verdict": "CLOSE"
+      }
+    },
+    "id": "N2-054",
+    "inventory_line": 80,
+    "original_status": "No",
+    "other_references": [],
+    "owner": "T011",
+    "reconsider": true,
+    "title": "Fable Item 1: funnel64 window + 64-bit packed-half rotate + 32-bit sign mask (opt-11)"
+  },
+  {
+    "batch": "50B",
+    "coverage": "reviewed",
+    "groks": {
+      "G7": {
+        "row": 37,
+        "source": "neutrino-2 grok 7/EVALUATION.md",
+        "verdict": "ENABLES-IMPROVEMENT"
+      },
+      "Repo": {
+        "row": 161,
+        "source": "agy-50b-eval/13-reconcile-grok7.md",
+        "verdict": "hold live BLOCK change"
+      }
+    },
+    "id": "N2-055",
+    "inventory_line": 81,
+    "original_status": "No",
+    "other_references": [],
+    "owner": "T011",
+    "reconsider": true,
+    "title": "Fable Item 6a: tb_grouped BLOCK=2 (beyond BLOCK=4)"
+  },
+  {
+    "batch": "50B",
+    "coverage": "reviewed",
+    "groks": {
+      "G7": {
+        "row": 38,
+        "source": "neutrino-2 grok 7/EVALUATION.md",
+        "verdict": "ENABLES-IMPROVEMENT"
+      },
+      "Repo": {
+        "row": 162,
+        "source": "agy-50b-eval/13-reconcile-grok7.md",
+        "verdict": "hold"
+      }
+    },
+    "id": "N2-056",
+    "inventory_line": 82,
+    "original_status": "No",
+    "other_references": [],
+    "owner": "T011",
+    "reconsider": true,
+    "title": "Fable Item 6b: Dual-dispatch size-class TB (tb_few <=8 + tb_grouped >8)"
+  },
+  {
+    "batch": null,
+    "coverage": "index only",
+    "groks": {},
+    "id": "N2-057",
+    "inventory_line": 83,
+    "original_status": "No",
+    "other_references": [],
+    "owner": "T012",
+    "reconsider": true,
+    "title": "Fable Item 6c: Unsigned-byte y + 128 (^0x80808080u) for NV > 8 (opt-12 trick)"
+  },
+  {
+    "batch": "50A",
+    "coverage": "reviewed",
+    "groks": {
+      "G2": {
+        "row": 50,
+        "source": "neutrino-2 grok 2/verdicts.json",
+        "verdict": "drop"
+      },
+      "G8": {
+        "row": 40,
+        "source": "neutrino-2 Grok 8/VERDICTS.md",
+        "verdict": "OPEN-KERNEL"
+      }
+    },
+    "id": "N2-058",
+    "inventory_line": 84,
+    "original_status": "No",
+    "other_references": [],
+    "owner": "T012",
+    "reconsider": true,
+    "title": "neon-kernels P0/P1: Packed FP16 data_y + native 2x-rate v_pk_fma_f16"
+  },
+  {
+    "batch": null,
+    "coverage": "index only",
+    "groks": {},
+    "id": "N2-059",
+    "inventory_line": 85,
+    "original_status": "No",
+    "other_references": [],
+    "owner": "T012",
+    "reconsider": true,
+    "title": "neon-spirv-msl-codegen: 4-step chunked half2 FMA probe on NV >= 16"
+  },
+  {
+    "batch": "25",
+    "coverage": "reviewed",
+    "groks": {
+      "G3": {
+        "row": 25,
+        "source": "neutrino-2 grok 3/RANKING.md",
+        "verdict": "drop"
+      }
+    },
+    "id": "N2-060",
+    "inventory_line": 86,
+    "original_status": "Partial",
+    "other_references": [],
+    "owner": "T012",
+    "reconsider": true,
+    "title": "neon-kernels P2b: tb_few4 / tb_few8 specialized tiering"
+  },
+  {
+    "batch": "25",
+    "coverage": "reviewed",
+    "groks": {
+      "G3": {
+        "row": 11,
+        "source": "neutrino-2 grok 3/RANKING.md",
+        "verdict": "measure-first"
+      }
+    },
+    "id": "N2-061",
+    "inventory_line": 87,
+    "original_status": "No",
+    "other_references": [],
+    "owner": "T013",
+    "reconsider": true,
+    "title": "carbon-trellis: Rate-specialized TB shaders (r in {4,6,8} = 73.8%, r=5 dead hi/w2)"
+  },
+  {
+    "batch": "50A",
+    "coverage": "reviewed",
+    "groks": {
+      "G2": {
+        "row": 11,
+        "source": "neutrino-2 grok 2/verdicts.json",
+        "verdict": "undetermined"
+      },
+      "G8": {
+        "row": 36,
+        "source": "neutrino-2 Grok 8/VERDICTS.md",
+        "verdict": "OPEN-KERNEL"
+      }
+    },
+    "id": "N2-062",
+    "inventory_line": 88,
+    "original_status": "No",
+    "other_references": [],
+    "owner": "T013",
+    "reconsider": true,
+    "title": "Upper-9-bit hash invariance + 32 KiB aliased codebook_rot_u2[4096] + 6-op FP16 sign flip"
+  },
+  {
+    "batch": "50B",
+    "coverage": "reviewed",
+    "groks": {
+      "G7": {
+        "row": 39,
+        "source": "neutrino-2 grok 7/EVALUATION.md",
+        "verdict": "ENABLES-IMPROVEMENT"
+      },
+      "Repo": {
+        "row": 163,
+        "source": "agy-50b-eval/13-reconcile-grok7.md",
+        "verdict": "hold"
+      }
+    },
+    "id": "N2-063",
+    "inventory_line": 89,
+    "original_status": "No",
+    "other_references": [],
+    "owner": "T013",
+    "reconsider": true,
+    "title": "Reuse count_experts d_map across gate_up -> down TB calls"
+  },
+  {
+    "batch": "50A",
+    "coverage": "reviewed",
+    "groks": {
+      "G2": {
+        "row": 17,
+        "source": "neutrino-2 grok 2/verdicts.json",
+        "verdict": "undetermined"
+      },
+      "G8": {
+        "row": 32,
+        "source": "neutrino-2 Grok 8/VERDICTS.md",
+        "verdict": "OPEN-KERNEL"
+      }
+    },
+    "id": "N2-064",
+    "inventory_line": 90,
+    "original_status": "No",
+    "other_references": [],
+    "owner": "T013",
+    "reconsider": true,
+    "title": "Subgroup-wide tile prefetch on tb_grouped (n=32..512)"
+  },
+  {
+    "batch": null,
+    "coverage": "index only",
+    "groks": {},
+    "id": "N2-065",
+    "inventory_line": 91,
+    "original_status": "No",
+    "other_references": [],
+    "owner": "T014",
+    "reconsider": false,
+    "title": "Partial pre-decode / VRAM cache of hottest MoE experts (int8 / 5-bit / fp16 / q4)"
+  },
+  {
+    "batch": null,
+    "coverage": "index only",
+    "groks": {},
+    "id": "N2-066",
+    "inventory_line": 92,
+    "original_status": "No",
+    "other_references": [],
+    "owner": "T014",
+    "reconsider": false,
+    "title": "Direct 65,536-entry multi-step trellis codebook (256-512 KiB)"
+  },
+  {
+    "batch": "25",
+    "coverage": "reviewed",
+    "groks": {
+      "G3": {
+        "row": 20,
+        "source": "neutrino-2 grok 3/RANKING.md",
+        "verdict": "measure-first"
+      }
+    },
+    "id": "N2-067",
+    "inventory_line": 93,
+    "original_status": "No",
+    "other_references": [],
+    "owner": "T014",
+    "reconsider": true,
+    "title": "Probe Apple AMDRadeonX6000MTLDriver for v_dot4_i32_i8 & v_dot2_f32_f16 (Metal binary archive + llvm-objdump / amdgpu-nt)"
+  },
+  {
+    "batch": null,
+    "coverage": "reference only",
+    "groks": {},
+    "id": "N2-068",
+    "inventory_line": 94,
+    "original_status": "No",
+    "other_references": [
+      {
+        "range": false,
+        "row": 41,
+        "source": "grok-agy25/verdicts/N2-067.md"
+      },
+      {
+        "range": false,
+        "row": 41,
+        "source": "neutrino-2 grok 3/evidence/verdicts/N2-067.md"
+      }
+    ],
+    "owner": "T014",
+    "reconsider": false,
+    "title": "Force VK_KHR_shader_integer_dot_product = true in MoltenVK"
+  },
+  {
+    "batch": null,
+    "coverage": "index only",
+    "groks": {},
+    "id": "N2-069",
+    "inventory_line": 95,
+    "original_status": "No",
+    "other_references": [],
+    "owner": "T015",
+    "reconsider": false,
+    "title": "Replace unpackSnorm4x8 + dot with v_fma_mix / unpackHalf2x16"
+  },
+  {
+    "batch": null,
+    "coverage": "index only",
+    "groks": {},
+    "id": "N2-070",
+    "inventory_line": 96,
+    "original_status": "No",
+    "other_references": [],
+    "owner": "T015",
+    "reconsider": false,
+    "title": "Eliminate d_off / y_off offset arithmetic in TB"
+  },
+  {
+    "batch": "50A",
+    "coverage": "reviewed",
+    "groks": {
+      "G2": {
+        "row": 25,
+        "source": "neutrino-2 grok 2/verdicts.json",
+        "verdict": "diagnostic_only"
+      },
+      "G8": {
+        "row": 63,
+        "source": "neutrino-2 Grok 8/VERDICTS.md",
+        "verdict": "DIAGNOSTIC"
+      }
+    },
+    "id": "N2-071",
+    "inventory_line": 97,
+    "original_status": "Yes",
+    "other_references": [],
+    "owner": "T015",
+    "reconsider": false,
+    "title": "Verify all codebook tensors contain zero -128 values"
+  },
+  {
+    "batch": "25",
+    "coverage": "reviewed",
+    "groks": {
+      "G3": {
+        "row": 26,
+        "source": "neutrino-2 grok 3/RANKING.md",
+        "verdict": "drop"
+      }
+    },
+    "id": "N2-072",
+    "inventory_line": 98,
+    "original_status": "Partial",
+    "other_references": [],
+    "owner": "T015",
+    "reconsider": true,
+    "title": "Upstream opt-11/12 concept: max_direct=8 (ungrouped n<=8)"
+  },
+  {
+    "batch": null,
+    "coverage": "index only",
+    "groks": {},
+    "id": "N2-073",
+    "inventory_line": 99,
+    "original_status": "Yes",
+    "other_references": [],
+    "owner": "T016",
+    "reconsider": false,
+    "title": "Stage 1 inkling2_nf pure-GLSL dot4_i8 fallback"
+  },
+  {
+    "batch": null,
+    "coverage": "index only",
+    "groks": {},
+    "id": "N2-074",
+    "inventory_line": 100,
+    "original_status": "Yes",
+    "other_references": [],
+    "owner": "T016",
+    "reconsider": false,
+    "title": "V9 inkling2_nf (STEP=64, BLOCK=4, 4 KiB table_h, vec4 cv[16])"
+  },
+  {
+    "batch": null,
+    "coverage": "index only",
+    "groks": {},
+    "id": "N2-075",
+    "inventory_line": 101,
+    "original_status": "No",
+    "other_references": [],
+    "owner": "T016",
+    "reconsider": false,
+    "title": "Dead-end: inkling2_nf f16vec4 cv[16]"
+  },
+  {
+    "batch": null,
+    "coverage": "index only",
+    "groks": {},
+    "id": "N2-076",
+    "inventory_line": 102,
+    "original_status": "Yes",
+    "other_references": [],
+    "owner": "T016",
+    "reconsider": true,
+    "title": "V10 inkling2_nf (STEP=32, FORCE_UNIFORM=1, no T32, BLOCK=min(nv,4))"
+  },
+  {
+    "batch": "50A",
+    "coverage": "reviewed",
+    "groks": {
+      "G2": {
+        "row": 9,
+        "source": "neutrino-2 grok 2/verdicts.json",
+        "verdict": "undetermined"
+      },
+      "G8": {
+        "row": 41,
+        "source": "neutrino-2 Grok 8/VERDICTS.md",
+        "verdict": "OPEN-KERNEL"
+      }
+    },
+    "id": "N2-077",
+    "inventory_line": 103,
+    "original_status": "No",
+    "other_references": [],
+    "owner": "T016",
+    "reconsider": true,
+    "title": "V10 NF dead-end: STEP=64 + FORCE_UNIFORM + T32 + BLOCK=4"
+  },
+  {
+    "batch": "50A",
+    "coverage": "reviewed",
+    "groks": {
+      "G2": {
+        "row": 48,
+        "source": "neutrino-2 grok 2/verdicts.json",
+        "verdict": "drop"
+      },
+      "G8": {
+        "row": 42,
+        "source": "neutrino-2 Grok 8/VERDICTS.md",
+        "verdict": "OPEN-KERNEL"
+      }
+    },
+    "id": "N2-078",
+    "inventory_line": 104,
+    "original_status": "No",
+    "other_references": [],
+    "owner": "T016",
+    "reconsider": true,
+    "title": "V10 NF dead-end: STEP=32 + FORCE_UNIFORM + T32 + BLOCK=2"
+  },
+  {
+    "batch": "50A",
+    "coverage": "reviewed",
+    "groks": {
+      "G2": {
+        "row": 49,
+        "source": "neutrino-2 grok 2/verdicts.json",
+        "verdict": "drop"
+      },
+      "G8": {
+        "row": 39,
+        "source": "neutrino-2 Grok 8/VERDICTS.md",
+        "verdict": "CLOSE"
+      }
+    },
+    "id": "N2-079",
+    "inventory_line": 105,
+    "original_status": "No",
+    "other_references": [],
+    "owner": "T017",
+    "reconsider": true,
+    "title": "inkling2_nf unsigned-byte y + 128 for NV > 8"
+  },
+  {
+    "batch": "50A",
+    "coverage": "reviewed",
+    "groks": {
+      "G2": {
+        "row": 8,
+        "source": "neutrino-2 grok 2/verdicts.json",
+        "verdict": "undetermined"
+      },
+      "G8": {
+        "row": 33,
+        "source": "neutrino-2 Grok 8/VERDICTS.md",
+        "verdict": "CLOSE"
+      }
+    },
+    "id": "N2-080",
+    "inventory_line": 106,
+    "original_status": "No",
+    "other_references": [],
+    "owner": "T017",
+    "reconsider": true,
+    "title": "inkling2_nf NV in {5, 6} specializations"
+  },
+  {
+    "batch": "50B",
+    "coverage": "reviewed",
+    "groks": {
+      "G7": {
+        "row": 36,
+        "source": "neutrino-2 grok 7/EVALUATION.md",
+        "verdict": "REJECT promotion"
+      },
+      "Repo": {
+        "row": 160,
+        "source": "agy-50b-eval/13-reconcile-grok7.md",
+        "verdict": "already-resolved reject promotion"
+      }
+    },
+    "id": "N2-081",
+    "inventory_line": 107,
+    "original_status": "Experimental",
+    "other_references": [],
+    "owner": "T018",
+    "reconsider": false,
+    "title": "Dedicated inkling2_tail_r8.comp (rate=8, n_as=1 output.nf_tail)"
+  },
+  {
+    "batch": null,
+    "coverage": "reference only",
+    "groks": {},
+    "id": "N2-082",
+    "inventory_line": 108,
+    "original_status": "No",
+    "other_references": [
+      {
+        "range": false,
+        "row": 14,
+        "source": "agy-50b-eval/02-priority-244-255-081.md"
+      },
+      {
+        "range": false,
+        "row": 49,
+        "source": "neutrino-2 grok 7/receipts/logs/n2-agy50b-v102-5da76026.log"
+      }
+    ],
+    "owner": "T019",
+    "reconsider": false,
+    "title": "output.nf_tail Cauchy-Schwarz / 10 norm & coarse-residual early-exit bounds"
+  },
+  {
+    "batch": null,
+    "coverage": "index only",
+    "groks": {},
+    "id": "N2-083",
+    "inventory_line": 109,
+    "original_status": "No",
+    "other_references": [],
+    "owner": "T019",
+    "reconsider": false,
+    "title": "Opt-in --inkling2-tail-skip-thresh heuristic (lossy early-exit)"
+  },
+  {
+    "batch": null,
+    "coverage": "reference only",
+    "groks": {},
+    "id": "N2-084",
+    "inventory_line": 110,
+    "original_status": "No",
+    "other_references": [
+      {
+        "range": false,
+        "row": 14,
+        "source": "agy-50b-eval/02-priority-244-255-081.md"
+      },
+      {
+        "range": false,
+        "row": 49,
+        "source": "neutrino-2 grok 7/receipts/logs/n2-agy50b-v102-5da76026.log"
+      }
+    ],
+    "owner": "T019",
+    "reconsider": false,
+    "title": "output.nf_tail load-time NF3 transcoding"
+  },
+  {
+    "batch": null,
+    "coverage": "index only",
+    "groks": {},
+    "id": "N2-085",
+    "inventory_line": 111,
+    "original_status": "No",
+    "other_references": [],
+    "owner": "T019",
+    "reconsider": false,
+    "title": "output.nf_tail load-time NF4 transcoding (+60 MiB)"
+  },
+  {
+    "batch": "50A",
+    "coverage": "reviewed",
+    "groks": {
+      "G2": {
+        "row": 26,
+        "source": "neutrino-2 grok 2/verdicts.json",
+        "verdict": "diagnostic_only"
+      },
+      "G8": {
+        "row": 64,
+        "source": "neutrino-2 Grok 8/VERDICTS.md",
+        "verdict": "DIAGNOSTIC"
+      }
+    },
+    "id": "N2-086",
+    "inventory_line": 112,
+    "original_status": "No",
+    "other_references": [],
+    "owner": "T019",
+    "reconsider": false,
+    "title": "Output vocab stride padding (200,058 -> 200,060)"
+  },
+  {
+    "batch": "50B",
+    "coverage": "reviewed",
+    "groks": {
+      "G7": {
+        "row": 40,
+        "source": "neutrino-2 grok 7/EVALUATION.md",
+        "verdict": "ENABLES-IMPROVEMENT"
+      },
+      "Repo": {
+        "row": 164,
+        "source": "agy-50b-eval/13-reconcile-grok7.md",
+        "verdict": "hold"
+      }
+    },
+    "id": "N2-087",
+    "inventory_line": 113,
+    "original_status": "No",
+    "other_references": [],
+    "owner": "T019",
+    "reconsider": true,
+    "title": "Lossless greedy prefix truncation (k_alive = j* + 1)"
+  },
+  {
+    "batch": "50B",
+    "coverage": "reviewed",
+    "groks": {
+      "G7": {
+        "row": 41,
+        "source": "neutrino-2 grok 7/EVALUATION.md",
+        "verdict": "REJECT"
+      },
+      "Repo": {
+        "row": 165,
+        "source": "agy-50b-eval/13-reconcile-grok7.md",
+        "verdict": "drop"
+      }
+    },
+    "id": "N2-088",
+    "inventory_line": 114,
+    "original_status": "Experimental",
+    "other_references": [],
+    "owner": "T020",
+    "reconsider": true,
+    "title": "Fused final logit softcap inside inkling2_unsort.comp (+ clamp +-20)"
+  },
+  {
+    "batch": "50B",
+    "coverage": "reviewed",
+    "groks": {
+      "G7": {
+        "row": 42,
+        "source": "neutrino-2 grok 7/EVALUATION.md",
+        "verdict": "ENABLES-IMPROVEMENT"
+      },
+      "Repo": {
+        "row": 166,
+        "source": "agy-50b-eval/13-reconcile-grok7.md",
+        "verdict": "hold device fold; drop naive sign fold"
+      }
+    },
+    "id": "N2-089",
+    "inventory_line": 115,
+    "original_status": "No",
+    "other_references": [],
+    "owner": "T021",
+    "reconsider": true,
+    "title": "EoRA Variant 1: Fable Item 3 (B' = B*diag(sign) in rot + A*t in NF epilogue)"
+  },
+  {
+    "batch": null,
+    "coverage": "index only",
+    "groks": {},
+    "id": "N2-090",
+    "inventory_line": 116,
+    "original_status": "No",
+    "other_references": [],
+    "owner": "T021",
+    "reconsider": false,
+    "title": "EoRA Variant 2: Fable standalone fused EoRA kernel (LDS t + in-place A*t)"
+  },
+  {
+    "batch": null,
+    "coverage": "index only",
+    "groks": {},
+    "id": "N2-091",
+    "inventory_line": 117,
+    "original_status": "Yes",
+    "other_references": [],
+    "owner": "T021",
+    "reconsider": false,
+    "title": "EoRA Variant 3: Opus Patch 6 (A*t inside inkling2_nf_eora epilogue only)"
+  },
+  {
+    "batch": "50B",
+    "coverage": "reviewed",
+    "groks": {
+      "G7": {
+        "row": 43,
+        "source": "neutrino-2 grok 7/EVALUATION.md",
+        "verdict": "ENABLES-IMPROVEMENT"
+      },
+      "Repo": {
+        "row": 167,
+        "source": "agy-50b-eval/13-reconcile-grok7.md",
+        "verdict": "hold"
+      }
+    },
+    "id": "N2-092",
+    "inventory_line": 118,
+    "original_status": "No",
+    "other_references": [],
+    "owner": "T021",
+    "reconsider": true,
+    "title": "EoRA Variant 4: neon-kernels P2 mul_mat_small_k_f16.comp (8 lanes/row, NT<=4)"
+  },
+  {
+    "batch": null,
+    "coverage": "index only",
+    "groks": {},
+    "id": "N2-093",
+    "inventory_line": 119,
+    "original_status": "No",
+    "other_references": [],
+    "owner": "T022",
+    "reconsider": false,
+    "title": "EoRA Variant 5: 2-pass inkling2_eora_ab (eora_b.comp + eora_a_add.comp)"
+  },
+  {
+    "batch": "50A",
+    "coverage": "reviewed",
+    "groks": {
+      "G2": {
+        "row": 4,
+        "source": "neutrino-2 grok 2/verdicts.json",
+        "verdict": "undetermined"
+      },
+      "G8": {
+        "row": 31,
+        "source": "neutrino-2 Grok 8/VERDICTS.md",
+        "verdict": "CLOSE"
+      }
+    },
+    "id": "N2-094",
+    "inventory_line": 120,
+    "original_status": "No",
+    "other_references": [],
+    "owner": "T022",
+    "reconsider": true,
+    "title": "EoRA Variant 6: Port MIT mul_mv.metal:1132 kernel_mul_mv_f16_f32_short + split_k=8 (m=32)"
+  },
+  {
+    "batch": null,
+    "coverage": "index only",
+    "groks": {},
+    "id": "N2-095",
+    "inventory_line": 121,
+    "original_status": "No",
+    "other_references": [],
+    "owner": "T022",
+    "reconsider": false,
+    "title": "EoRA Variant 7: Convert EoRA to q4_0 / f32 / MUL_MAT tile"
+  },
+  {
+    "batch": "25",
+    "coverage": "reviewed",
+    "groks": {
+      "G3": {
+        "row": 14,
+        "source": "neutrino-2 grok 3/RANKING.md",
+        "verdict": "measure-first"
+      }
+    },
+    "id": "N2-096",
+    "inventory_line": 122,
+    "original_status": "No",
+    "other_references": [],
+    "owner": "T022",
+    "reconsider": true,
+    "title": "Wave32 subgroupShuffleXor on remaining EoRA B*x (eora_b)"
+  },
+  {
+    "batch": null,
+    "coverage": "index only",
+    "groks": {},
+    "id": "N2-097",
+    "inventory_line": 123,
+    "original_status": "Yes",
+    "other_references": [],
+    "owner": "T023",
+    "reconsider": false,
+    "title": "V10 mul_mat_id_tb_rot.comp F32 output (kills atomicMax + rounding pass)"
+  },
+  {
+    "batch": null,
+    "coverage": "index only",
+    "groks": {},
+    "id": "N2-098",
+    "inventory_line": 124,
+    "original_status": "No",
+    "other_references": [],
+    "owner": "T023",
+    "reconsider": false,
+    "title": "mul_mat_id_tb_rot: eliminate TILE [[function_constant(2)]] inner-loop OpUDiv"
+  },
+  {
+    "batch": null,
+    "coverage": "reference only",
+    "groks": {},
+    "id": "N2-099",
+    "inventory_line": 125,
+    "original_status": "No",
+    "other_references": [
+      {
+        "range": false,
+        "row": 23,
+        "source": "agy-50b-eval/01-evidence-inventory.md"
+      },
+      {
+        "range": false,
+        "row": 215,
+        "source": "agy-50b-eval/01-evidence-inventory.md"
+      },
+      {
+        "range": false,
+        "row": 29,
+        "source": "agy-50b-eval/06-eora-situ-mix.md"
+      },
+      {
+        "range": false,
+        "row": 91,
+        "source": "grok-agy25/verdicts/N2-102.md"
+      },
+      {
+        "range": false,
+        "row": 31,
+        "source": "neutrino-2 Grok 8/IMPLEMENTATION-PLAN.md"
+      },
+      {
+        "range": false,
+        "row": 31,
+        "source": "neutrino-2 Grok 8/kernels/README.md"
+      },
+      {
+        "range": false,
+        "row": 8,
+        "source": "neutrino-2 Grok 8/kernels/n2-101/mul_mat_id_tb_rot_sink.comp"
+      },
+      {
+        "range": false,
+        "row": 91,
+        "source": "neutrino-2 grok 3/evidence/verdicts/N2-102.md"
+      }
+    ],
+    "owner": "T023",
+    "reconsider": true,
+    "title": "mul_mat_id_tb_rot: Wave32 subgroupShuffle FWHT + merge Q mix into final Hadamard stage"
+  },
+  {
+    "batch": "50B",
+    "coverage": "reviewed",
+    "groks": {
+      "G7": {
+        "row": 44,
+        "source": "neutrino-2 grok 7/EVALUATION.md",
+        "verdict": "ENABLES-IMPROVEMENT"
+      },
+      "Repo": {
+        "row": 168,
+        "source": "agy-50b-eval/13-reconcile-grok7.md",
+        "verdict": "hold SITU; drop Wave32"
+      }
+    },
+    "id": "N2-100",
+    "inventory_line": 126,
+    "original_status": "Partial",
+    "other_references": [],
+    "owner": "T023",
+    "reconsider": true,
+    "title": "mul_mat_id_tb_rot: -DSITU_FUSION (upstream opt-12)"
+  },
+  {
+    "batch": "50A",
+    "coverage": "reviewed",
+    "groks": {
+      "G2": {
+        "row": 2,
+        "source": "neutrino-2 grok 2/verdicts.json",
+        "verdict": "try_first"
+      },
+      "G8": {
+        "row": 29,
+        "source": "neutrino-2 Grok 8/VERDICTS.md",
+        "verdict": "OPEN-KERNEL"
+      }
+    },
+    "id": "N2-101",
+    "inventory_line": 127,
+    "original_status": "No",
+    "other_references": [],
+    "owner": "T024",
+    "reconsider": true,
+    "title": "Fuse 24 sink logits (attn_sink_proj, m=24 k=2304) into Q rotation"
+  },
+  {
+    "batch": "25",
+    "coverage": "reviewed",
+    "groks": {
+      "G3": {
+        "row": 10,
+        "source": "neutrino-2 grok 3/RANKING.md",
+        "verdict": "measure-first"
+      }
+    },
+    "id": "N2-102",
+    "inventory_line": 128,
+    "original_status": "No",
+    "other_references": [],
+    "owner": "T024",
+    "reconsider": true,
+    "title": "Fuse attention gate cur * sigmoid(gate) into 3072-wide rotation load"
+  },
+  {
+    "batch": null,
+    "coverage": "index only",
+    "groks": {},
+    "id": "N2-103",
+    "inventory_line": 129,
+    "original_status": "No",
+    "other_references": [],
+    "owner": "T024",
+    "reconsider": false,
+    "title": "Fable Item 7: Merge lane-local max per tile (instead of 2,304 atomicMax)"
+  },
+  {
+    "batch": "50B",
+    "coverage": "reviewed",
+    "groks": {
+      "G7": {
+        "row": 80,
+        "source": "neutrino-2 grok 7/EVALUATION.md",
+        "verdict": "NO-GAIN"
+      },
+      "Repo": {
+        "row": 204,
+        "source": "agy-50b-eval/13-reconcile-grok7.md",
+        "verdict": "drop claimed speedup; hold stratified timing"
+      }
+    },
+    "id": "N2-104",
+    "inventory_line": 130,
+    "original_status": "Experimental",
+    "other_references": [],
+    "owner": "T025",
+    "reconsider": false,
+    "title": "inkling2_bias.comp: LDS-staged R vector (sh_r[MAX_REL_VEC4])"
+  },
+  {
+    "batch": null,
+    "coverage": "reference only",
+    "groks": {},
+    "id": "N2-105",
+    "inventory_line": 131,
+    "original_status": "No",
+    "other_references": [
+      {
+        "range": false,
+        "row": 99,
+        "source": "agy-50b-eval/00-live-constraints.md"
+      },
+      {
+        "range": false,
+        "row": 59,
+        "source": "agy-50b-eval/01-evidence-inventory.md"
+      },
+      {
+        "range": false,
+        "row": 60,
+        "source": "agy-50b-eval/01-evidence-inventory.md"
+      },
+      {
+        "range": false,
+        "row": 539,
+        "source": "agy-50b-eval/01-evidence-inventory.md"
+      },
+      {
+        "range": false,
+        "row": 548,
+        "source": "agy-50b-eval/01-evidence-inventory.md"
+      }
+    ],
+    "owner": "T025",
+    "reconsider": false,
+    "title": "inkling2_bias.comp: leave as-is (4 dot products/lane, tail smear)"
+  },
+  {
+    "batch": "50B",
+    "coverage": "reviewed",
+    "groks": {
+      "G7": {
+        "row": 81,
+        "source": "neutrino-2 grok 7/EVALUATION.md",
+        "verdict": "ENABLES-IMPROVEMENT"
+      },
+      "Repo": {
+        "row": 205,
+        "source": "agy-50b-eval/13-reconcile-grok7.md",
+        "verdict": "hold weighted full-graph claim"
+      }
+    },
+    "id": "N2-106",
+    "inventory_line": 132,
+    "original_status": "Experimental",
+    "other_references": [],
+    "owner": "T025",
+    "reconsider": false,
+    "title": "inkling2_mix_sub: Wave32 subgroupShuffleXor reduction (2*K+2 -> 2 barriers)"
+  },
+  {
+    "batch": "50A",
+    "coverage": "reviewed",
+    "groks": {
+      "G2": {
+        "row": 5,
+        "source": "neutrino-2 grok 2/verdicts.json",
+        "verdict": "try_first"
+      },
+      "G8": {
+        "row": 65,
+        "source": "neutrino-2 Grok 8/VERDICTS.md",
+        "verdict": "OPEN-KERNEL"
+      }
+    },
+    "id": "N2-107",
+    "inventory_line": 133,
+    "original_status": "No",
+    "other_references": [],
+    "owner": "T025",
+    "reconsider": false,
+    "title": "Fable Item 7: Single-reduction inkling2_mix for n_q=1 (3 barriers, opt-12)"
+  },
+  {
+    "batch": "50B",
+    "coverage": "reviewed",
+    "groks": {
+      "G7": {
+        "row": 45,
+        "source": "neutrino-2 grok 7/EVALUATION.md",
+        "verdict": "ENABLES-IMPROVEMENT"
+      },
+      "Repo": {
+        "row": 169,
+        "source": "agy-50b-eval/13-reconcile-grok7.md",
+        "verdict": "hold"
+      }
+    },
+    "id": "N2-108",
+    "inventory_line": 134,
+    "original_status": "No",
+    "other_references": [],
+    "owner": "T026",
+    "reconsider": true,
+    "title": "K=2 cross-pass inkling2_mix collapse (24 -> 2 dispatches, -27 MiB @ n=31)"
+  },
+  {
+    "batch": "50B",
+    "coverage": "reviewed",
+    "groks": {
+      "G7": {
+        "row": 46,
+        "source": "neutrino-2 grok 7/EVALUATION.md",
+        "verdict": "ENABLES-IMPROVEMENT"
+      },
+      "Repo": {
+        "row": 170,
+        "source": "agy-50b-eval/13-reconcile-grok7.md",
+        "verdict": "drop four-row; keep unsigned unpack offline"
+      }
+    },
+    "id": "N2-109",
+    "inventory_line": 135,
+    "original_status": "No",
+    "other_references": [],
+    "owner": "T026",
+    "reconsider": true,
+    "title": "inkling2_ctrl_down1: fix 25% dead lanes + unsigned-byte q8 weights"
+  },
+  {
+    "batch": "50B",
+    "coverage": "reviewed",
+    "groks": {
+      "G7": {
+        "row": 47,
+        "source": "neutrino-2 grok 7/EVALUATION.md",
+        "verdict": "ENABLES-IMPROVEMENT"
+      },
+      "Repo": {
+        "row": 171,
+        "source": "agy-50b-eval/13-reconcile-grok7.md",
+        "verdict": "already-resolved visibility; hold enablement"
+      }
+    },
+    "id": "N2-110",
+    "inventory_line": 136,
+    "original_status": "No",
+    "other_references": [],
+    "owner": "T026",
+    "reconsider": true,
+    "title": "inkling2_ctrl_gate: multi-WG split (9 WGs of 256 per token)"
+  },
+  {
+    "batch": null,
+    "coverage": "index only",
+    "groks": {},
+    "id": "N2-111",
+    "inventory_line": 137,
+    "original_status": "Experimental",
+    "other_references": [],
+    "owner": "T027",
+    "reconsider": false,
+    "title": "inkling2_ctrl_gate_sub: Wave32 scalar subgroupShuffleXor + restrict"
+  },
+  {
+    "batch": null,
+    "coverage": "index only",
+    "groks": {},
+    "id": "N2-112",
+    "inventory_line": 138,
+    "original_status": "No",
+    "other_references": [],
+    "owner": "T027",
+    "reconsider": true,
+    "title": "inkling2_ctrl_gate: explicit block=0/1 unroll (kill spvUnsafeArray<uint,17>)"
+  },
+  {
+    "batch": "50A",
+    "coverage": "reviewed",
+    "groks": {
+      "G2": {
+        "row": 3,
+        "source": "neutrino-2 grok 2/verdicts.json",
+        "verdict": "try_first"
+      },
+      "G8": {
+        "row": 30,
+        "source": "neutrino-2 Grok 8/VERDICTS.md",
+        "verdict": "OPEN-KERNEL"
+      }
+    },
+    "id": "N2-113",
+    "inventory_line": 139,
+    "original_status": "No",
+    "other_references": [],
+    "owner": "T027",
+    "reconsider": true,
+    "title": "Fable Item 7: Merge ctrl_down+ctrl_gate into 1 kernel & batch Q/K/V controllers"
+  },
+  {
+    "batch": "50B",
+    "coverage": "reviewed",
+    "groks": {
+      "G7": {
+        "row": 83,
+        "source": "neutrino-2 grok 7/EVALUATION.md",
+        "verdict": "ALREADY-RESOLVED"
+      },
+      "Repo": {
+        "row": 207,
+        "source": "agy-50b-eval/13-reconcile-grok7.md",
+        "verdict": "already-resolved"
+      }
+    },
+    "id": "N2-114",
+    "inventory_line": 140,
+    "original_status": "Yes",
+    "other_references": [],
+    "owner": "T028",
+    "reconsider": false,
+    "title": "Opus Patch 5: Shared conv_slot_rev tensor across all 192 short convs"
+  },
+  {
+    "batch": "50B",
+    "coverage": "reviewed",
+    "groks": {
+      "G7": {
+        "row": 48,
+        "source": "neutrino-2 grok 7/EVALUATION.md",
+        "verdict": "ENABLES-IMPROVEMENT"
+      },
+      "Repo": {
+        "row": 172,
+        "source": "agy-50b-eval/13-reconcile-grok7.md",
+        "verdict": "keep"
+      }
+    },
+    "id": "N2-115",
+    "inventory_line": 141,
+    "original_status": "No",
+    "other_references": [],
+    "owner": "T028",
+    "reconsider": true,
+    "title": "Fused static conv state store inside inkling2_conv.comp (Step 2)"
+  },
+  {
+    "batch": "50B",
+    "coverage": "reviewed",
+    "groks": {
+      "G7": {
+        "row": 49,
+        "source": "neutrino-2 grok 7/EVALUATION.md",
+        "verdict": "ENABLES-IMPROVEMENT"
+      },
+      "Repo": {
+        "row": 173,
+        "source": "agy-50b-eval/13-reconcile-grok7.md",
+        "verdict": "hold"
+      }
+    },
+    "id": "N2-116",
+    "inventory_line": 142,
+    "original_status": "No",
+    "other_references": [],
+    "owner": "T028",
+    "reconsider": true,
+    "title": "Fuse 16 dynamic global convs (240 -> 16 dispatches)"
+  },
+  {
+    "batch": "25",
+    "coverage": "reviewed",
+    "groks": {
+      "G3": {
+        "row": 13,
+        "source": "neutrino-2 grok 3/RANKING.md",
+        "verdict": "measure-first"
+      }
+    },
+    "id": "N2-117",
+    "inventory_line": 143,
+    "original_status": "No",
+    "other_references": [],
+    "owner": "T028",
+    "reconsider": true,
+    "title": "Port upstream opt-12: build inkling2_bias before convolutions"
+  },
+  {
+    "batch": null,
+    "coverage": "index only",
+    "groks": {},
+    "id": "N2-118",
+    "inventory_line": 144,
+    "original_status": "Yes",
+    "other_references": [],
+    "owner": "T029",
+    "reconsider": false,
+    "title": "Opus Patch 1: Keep UNARY (SIGMOID) next to its MUL in ggml_vk_graph_optimize"
+  },
+  {
+    "batch": "50B",
+    "coverage": "reviewed",
+    "groks": {
+      "G7": {
+        "row": 82,
+        "source": "neutrino-2 grok 7/EVALUATION.md",
+        "verdict": "ALREADY-RESOLVED"
+      },
+      "Repo": {
+        "row": 206,
+        "source": "agy-50b-eval/13-reconcile-grok7.md",
+        "verdict": "hold remaining margin audit; keep live fusion and fallback"
+      }
+    },
+    "id": "N2-119",
+    "inventory_line": 145,
+    "original_status": "Yes",
+    "other_references": [],
+    "owner": "T029",
+    "reconsider": false,
+    "title": "TOPK_MOE_SIGMOID_NORM_BIAS triple fix (MoltenVK unban + shuffle + finite clamp +-3.4e38f)"
+  },
+  {
+    "batch": "50B",
+    "coverage": "reviewed",
+    "groks": {
+      "G7": {
+        "row": 50,
+        "source": "neutrino-2 grok 7/EVALUATION.md",
+        "verdict": "ENABLES-IMPROVEMENT"
+      },
+      "Repo": {
+        "row": 174,
+        "source": "agy-50b-eval/13-reconcile-grok7.md",
+        "verdict": "drop whole-layer fusion; hold adjacent-only remainder"
+      }
+    },
+    "id": "N2-120",
+    "inventory_line": 146,
+    "original_status": "No",
+    "other_references": [],
+    "owner": "T029",
+    "reconsider": true,
+    "title": "Opus Item 8: One op per layer pass (adapt MIT kr4ckhe4d faster.patch)"
+  },
+  {
+    "batch": "50A",
+    "coverage": "reviewed",
+    "groks": {
+      "G2": {
+        "row": 43,
+        "source": "neutrino-2 grok 2/verdicts.json",
+        "verdict": "drop"
+      },
+      "G8": {
+        "row": 44,
+        "source": "neutrino-2 Grok 8/VERDICTS.md",
+        "verdict": "CLOSE"
+      }
+    },
+    "id": "N2-121",
+    "inventory_line": 147,
+    "original_status": "No",
+    "other_references": [],
+    "owner": "T030",
+    "reconsider": true,
+    "title": "Lossless L23 non-output token pruning (t < T-6 D=0, t < T-8198 D=3)"
+  },
+  {
+    "batch": "50A",
+    "coverage": "reviewed",
+    "groks": {
+      "G2": {
+        "row": 44,
+        "source": "neutrino-2 grok 2/verdicts.json",
+        "verdict": "drop"
+      },
+      "G8": {
+        "row": 66,
+        "source": "neutrino-2 Grok 8/VERDICTS.md",
+        "verdict": "CLOSE"
+      }
+    },
+    "id": "N2-122",
+    "inventory_line": 148,
+    "original_status": "No",
+    "other_references": [],
+    "owner": "T030",
+    "reconsider": false,
+    "title": "Cross-pass loop weight/activation reuse across L06..L17 (3x loop)"
+  },
+  {
+    "batch": null,
+    "coverage": "index only",
+    "groks": {},
+    "id": "N2-123",
+    "inventory_line": 149,
+    "original_status": "Yes",
+    "other_references": [],
+    "owner": "T031",
+    "reconsider": false,
+    "title": "Fix hijacked VulkanSDK 1.4.357.0 libMoltenVK.dylib -> Homebrew MoltenVK 1.4.2"
+  },
+  {
+    "batch": null,
+    "coverage": "index only",
+    "groks": {},
+    "id": "N2-124",
+    "inventory_line": 150,
+    "original_status": "Yes",
+    "other_references": [],
+    "owner": "T031",
+    "reconsider": false,
+    "title": "Fix shader_core_count 22 -> 24 (real iMac 5500 XT CU count)"
+  },
+  {
+    "batch": null,
+    "coverage": "index only",
+    "groks": {},
+    "id": "N2-125",
+    "inventory_line": 151,
+    "original_status": "Yes",
+    "other_references": [],
+    "owner": "T031",
+    "reconsider": false,
+    "title": "Enable subgroup_shuffle by default on MoltenVK >= 1.4.2 (0x000028a2)"
+  },
+  {
+    "batch": null,
+    "coverage": "index only",
+    "groks": {},
+    "id": "N2-126",
+    "inventory_line": 152,
+    "original_status": "Yes",
+    "other_references": [],
+    "owner": "T031",
+    "reconsider": true,
+    "title": "Disable subgroup_arithmetic on macOS AMD (MoltenVK #15846)"
+  },
+  {
+    "batch": null,
+    "coverage": "reference only",
+    "groks": {},
+    "id": "N2-127",
+    "inventory_line": 153,
+    "original_status": "No",
+    "other_references": [
+      {
+        "range": false,
+        "row": 25,
+        "source": "agy-50b-eval/08-graph-submit.md"
+      },
+      {
+        "range": false,
+        "row": 175,
+        "source": "agy-50b-eval/13-reconcile-grok7.md"
+      },
+      {
+        "range": false,
+        "row": 51,
+        "source": "neutrino-2 grok 7/EVALUATION.md"
+      },
+      {
+        "range": false,
+        "row": 123,
+        "source": "neutrino-2 grok 7/EVALUATION.md"
+      },
+      {
+        "range": false,
+        "row": 87,
+        "source": "neutrino-2 grok 7/IMPLEMENT.md"
+      },
+      {
+        "range": false,
+        "row": 30,
+        "source": "neutrino-2 grok 7/README.md"
+      }
+    ],
+    "owner": "T032",
+    "reconsider": false,
+    "title": "Static GGML_VK_MAX_NODES_PER_SUBMIT=2000 (dead-end) vs 100/400/500/800"
+  },
+  {
+    "batch": "50B",
+    "coverage": "reviewed",
+    "groks": {
+      "G7": {
+        "row": 51,
+        "source": "neutrino-2 grok 7/EVALUATION.md",
+        "verdict": "ENABLES-IMPROVEMENT"
+      },
+      "Repo": {
+        "row": 175,
+        "source": "agy-50b-eval/13-reconcile-grok7.md",
+        "verdict": "hold; drop installing uncalibrated weights"
+      }
+    },
+    "id": "N2-128",
+    "inventory_line": 154,
+    "original_status": "No",
+    "other_references": [],
+    "owner": "T032",
+    "reconsider": true,
+    "title": "Fable node-weight submit budget (TB=20, NF=3, others=1, flush 6-8 ms)"
+  },
+  {
+    "batch": "50B",
+    "coverage": "reviewed",
+    "groks": {
+      "G7": {
+        "row": 52,
+        "source": "neutrino-2 grok 7/EVALUATION.md",
+        "verdict": "ENABLES-IMPROVEMENT"
+      },
+      "Repo": {
+        "row": 176,
+        "source": "agy-50b-eval/13-reconcile-grok7.md",
+        "verdict": "hold"
+      }
+    },
+    "id": "N2-129",
+    "inventory_line": 155,
+    "original_status": "Partial",
+    "other_references": [],
+    "owner": "T032",
+    "reconsider": true,
+    "title": "flops_cap tuning (12G actual vs 44G/200G warn vs 6-8G prefill recommendation)"
+  },
+  {
+    "batch": null,
+    "coverage": "index only",
+    "groks": {},
+    "id": "N2-130",
+    "inventory_line": 156,
+    "original_status": "Yes",
+    "other_references": [],
+    "owner": "T032",
+    "reconsider": false,
+    "title": "Opus Patch 3: Enable split_k for RDNA GPUs behind MoltenVK (n <= 64)"
+  },
+  {
+    "batch": "25",
+    "coverage": "reviewed",
+    "groks": {
+      "G3": {
+        "row": 23,
+        "source": "neutrino-2 grok 3/RANKING.md",
+        "verdict": "measure-first"
+      }
+    },
+    "id": "N2-131",
+    "inventory_line": 157,
+    "original_status": "No",
+    "other_references": [],
+    "owner": "T033",
+    "reconsider": true,
+    "title": "MVK_CONFIG_USE_METAL_ARGUMENT_BUFFERS=0 (1.4.2 default is 1!)"
+  },
+  {
+    "batch": "25",
+    "coverage": "reviewed",
+    "groks": {
+      "G3": {
+        "row": 22,
+        "source": "neutrino-2 grok 3/RANKING.md",
+        "verdict": "measure-first"
+      }
+    },
+    "id": "N2-132",
+    "inventory_line": 158,
+    "original_status": "No",
+    "other_references": [],
+    "owner": "T033",
+    "reconsider": true,
+    "title": "MVK_CONFIG_SYNCHRONOUS_QUEUE_SUBMITS=0 (1.4.2 default is 1!)"
+  },
+  {
+    "batch": "25",
+    "coverage": "reviewed",
+    "groks": {
+      "G3": {
+        "row": 24,
+        "source": "neutrino-2 grok 3/RANKING.md",
+        "verdict": "measure-first"
+      }
+    },
+    "id": "N2-133",
+    "inventory_line": 159,
+    "original_status": "No",
+    "other_references": [],
+    "owner": "T033",
+    "reconsider": true,
+    "title": "MVK_CONFIG_PREFILL_METAL_COMMAND_BUFFERS=1 (never 2/3)"
+  },
+  {
+    "batch": "50A",
+    "coverage": "reviewed",
+    "groks": {
+      "G2": {
+        "row": 20,
+        "source": "neutrino-2 grok 2/verdicts.json",
+        "verdict": "diagnostic_only"
+      },
+      "G8": {
+        "row": 51,
+        "source": "neutrino-2 Grok 8/VERDICTS.md",
+        "verdict": "CLOSE"
+      }
+    },
+    "id": "N2-134",
+    "inventory_line": 160,
+    "original_status": "No",
+    "other_references": [],
+    "owner": "T033",
+    "reconsider": true,
+    "title": "MVK_CONFIG_FAST_MATH_ENABLED=0 (diagnostic) vs 1 / 2 (default)"
+  },
+  {
+    "batch": null,
+    "coverage": "index only",
+    "groks": {},
+    "id": "N2-135",
+    "inventory_line": 161,
+    "original_status": "No",
+    "other_references": [],
+    "owner": "T033",
+    "reconsider": false,
+    "title": "MVK_CONFIG_USE_MTLHEAP=2 (sub-allocate Metal heaps)"
+  },
+  {
+    "batch": "25",
+    "coverage": "reviewed",
+    "groks": {
+      "G3": {
+        "row": 29,
+        "source": "neutrino-2 grok 3/RANKING.md",
+        "verdict": "drop"
+      }
+    },
+    "id": "N2-136",
+    "inventory_line": 162,
+    "original_status": "No",
+    "other_references": [],
+    "owner": "T033",
+    "reconsider": true,
+    "title": "MVK_CONFIG_SHOULD_MAXIMIZE_CONCURRENT_COMPILATION=1 & VK_SEMAPHORE_SUPPORT_STYLE=0"
+  },
+  {
+    "batch": null,
+    "coverage": "index only",
+    "groks": {},
+    "id": "N2-137",
+    "inventory_line": 163,
+    "original_status": "Yes",
+    "other_references": [],
+    "owner": "T034",
+    "reconsider": false,
+    "title": "MVK_CONFIG_SHADER_DUMP_DIR to inspect generated Metal source"
+  },
+  {
+    "batch": null,
+    "coverage": "reference only",
+    "groks": {},
+    "id": "N2-138",
+    "inventory_line": 164,
+    "original_status": "No",
+    "other_references": [
+      {
+        "range": false,
+        "row": 52,
+        "source": "grok-agy25/verdicts/N2-131.md"
+      },
+      {
+        "range": false,
+        "row": 52,
+        "source": "neutrino-2 grok 3/evidence/verdicts/N2-131.md"
+      }
+    ],
+    "owner": "T034",
+    "reconsider": false,
+    "title": "Fable Item 8 Stage 1: Skip MVKCmdPipelineBarrier encoder restart (residency sets)"
+  },
+  {
+    "batch": null,
+    "coverage": "reference only",
+    "groks": {},
+    "id": "N2-139",
+    "inventory_line": 165,
+    "original_status": "No",
+    "other_references": [
+      {
+        "range": false,
+        "row": 25,
+        "source": "agy-50b-eval/08-graph-submit.md"
+      },
+      {
+        "range": false,
+        "row": 49,
+        "source": "grok-agy25/verdicts/N2-117.md"
+      },
+      {
+        "range": false,
+        "row": 49,
+        "source": "neutrino-2 grok 3/evidence/verdicts/N2-117.md"
+      }
+    ],
+    "owner": "T034",
+    "reconsider": false,
+    "title": "Fable Item 8 Stage 2: MTLDispatchTypeConcurrent in MVKCommandBuffer.mm"
+  },
+  {
+    "batch": "50A",
+    "coverage": "reviewed",
+    "groks": {
+      "G2": {
+        "row": 39,
+        "source": "neutrino-2 grok 2/verdicts.json",
+        "verdict": "drop"
+      },
+      "G8": {
+        "row": 52,
+        "source": "neutrino-2 Grok 8/VERDICTS.md",
+        "verdict": "CLOSE"
+      }
+    },
+    "id": "N2-140",
+    "inventory_line": 166,
+    "original_status": "No",
+    "other_references": [],
+    "owner": "T034",
+    "reconsider": true,
+    "title": "threadGroupSizeIsMultipleOfThreadExecutionWidth = YES in MVKPipeline.mm"
+  },
+  {
+    "batch": "50A",
+    "coverage": "reviewed",
+    "groks": {
+      "G2": {
+        "row": 14,
+        "source": "neutrino-2 grok 2/verdicts.json",
+        "verdict": "undetermined"
+      },
+      "G8": {
+        "row": 53,
+        "source": "neutrino-2 Grok 8/VERDICTS.md",
+        "verdict": "OPEN-KERNEL"
+      }
+    },
+    "id": "N2-141",
+    "inventory_line": 167,
+    "original_status": "No",
+    "other_references": [],
+    "owner": "T035",
+    "reconsider": true,
+    "title": "Eliminate [[clang::optnone]] spvMulExtended in SPIRV-Cross / avoid fastdiv()"
+  },
+  {
+    "batch": null,
+    "coverage": "index only",
+    "groks": {},
+    "id": "N2-142",
+    "inventory_line": 168,
+    "original_status": "Partial",
+    "other_references": [],
+    "owner": "T035",
+    "reconsider": true,
+    "title": "GLSL restrict buffer qualifier (SPIRV-Cross drops readonly -> zero const buffers!)"
+  },
+  {
+    "batch": "50A",
+    "coverage": "reviewed",
+    "groks": {
+      "G2": {
+        "row": 13,
+        "source": "neutrino-2 grok 2/verdicts.json",
+        "verdict": "undetermined"
+      },
+      "G8": {
+        "row": 37,
+        "source": "neutrino-2 Grok 8/VERDICTS.md",
+        "verdict": "OPEN-KERNEL"
+      }
+    },
+    "id": "N2-143",
+    "inventory_line": 169,
+    "original_status": "No",
+    "other_references": [],
+    "owner": "T035",
+    "reconsider": true,
+    "title": "Fix cpy_32 / sigmoid_f32 30 quarter-rate u32 muls/element"
+  },
+  {
+    "batch": "50A",
+    "coverage": "reviewed",
+    "groks": {
+      "G2": {
+        "row": 10,
+        "source": "neutrino-2 grok 2/verdicts.json",
+        "verdict": "undetermined"
+      },
+      "G8": {
+        "row": 35,
+        "source": "neutrino-2 Grok 8/VERDICTS.md",
+        "verdict": "OPEN-KERNEL"
+      }
+    },
+    "id": "N2-144",
+    "inventory_line": 170,
+    "original_status": "No",
+    "other_references": [],
+    "owner": "T035",
+    "reconsider": true,
+    "title": "Convert BLOCK / GROUP / KF / VF from [[function_constant]] to #define"
+  },
+  {
+    "batch": null,
+    "coverage": "index only",
+    "groks": {},
+    "id": "N2-145",
+    "inventory_line": 171,
+    "original_status": "Yes",
+    "other_references": [],
+    "owner": "T036",
+    "reconsider": false,
+    "title": "Route B AUD-06 fix: extract_bits replacing miscompiled as_type<char4> + uint3 ntg + clamp(-127,127)"
+  },
+  {
+    "batch": null,
+    "coverage": "index only",
+    "groks": {},
+    "id": "N2-146",
+    "inventory_line": 172,
+    "original_status": "Yes",
+    "other_references": [],
+    "owner": "T036",
+    "reconsider": false,
+    "title": "Route B Opt 1: Fused ggml_inkling2_dense_bias_mask (F32->F16 gather+permute+add)"
+  },
+  {
+    "batch": null,
+    "coverage": "index only",
+    "groks": {},
+    "id": "N2-147",
+    "inventory_line": 173,
+    "original_status": "Yes",
+    "other_references": [],
+    "owner": "T036",
+    "reconsider": false,
+    "title": "Route B Opt 2: Gate unused extra_kv_f16 off when TOSH_FA_AMD=1"
+  },
+  {
+    "batch": null,
+    "coverage": "index only",
+    "groks": {},
+    "id": "N2-148",
+    "inventory_line": 174,
+    "original_status": "Yes",
+    "other_references": [],
+    "owner": "T036",
+    "reconsider": false,
+    "title": "Route B turbo4_0 / turbo4_0 KV cache"
+  },
+  {
+    "batch": null,
+    "coverage": "index only",
+    "groks": {},
+    "id": "N2-149",
+    "inventory_line": 175,
+    "original_status": "No",
+    "other_references": [],
+    "owner": "T036",
+    "reconsider": false,
+    "title": "Clean-room MIT native Metal backend rewrite"
+  },
+  {
+    "batch": null,
+    "coverage": "index only",
+    "groks": {},
+    "id": "N2-150",
+    "inventory_line": 176,
+    "original_status": "No",
+    "other_references": [],
+    "owner": "T036",
+    "reconsider": false,
+    "title": "Bare-metal HIP / ROCm runtime on macOS 5500 XT"
+  },
+  {
+    "batch": null,
+    "coverage": "index only",
+    "groks": {},
+    "id": "N2-151",
+    "inventory_line": 177,
+    "original_status": "No",
+    "other_references": [],
+    "owner": "T037",
+    "reconsider": false,
+    "title": "GGML_GALLOCR_FREE_DELAY (8 or 16) allocator delayed buffer reuse"
+  },
+  {
+    "batch": null,
+    "coverage": "index only",
+    "groks": {},
+    "id": "N2-152",
+    "inventory_line": 178,
+    "original_status": "No",
+    "other_references": [],
+    "owner": "T037",
+    "reconsider": false,
+    "title": "prealloc_y ping-pong double buffering"
+  },
+  {
+    "batch": "50B",
+    "coverage": "reviewed",
+    "groks": {
+      "G7": {
+        "row": 74,
+        "source": "neutrino-2 grok 7/EVALUATION.md",
+        "verdict": "NO-GAIN"
+      },
+      "Repo": {
+        "row": 198,
+        "source": "agy-50b-eval/13-reconcile-grok7.md",
+        "verdict": "keep offline accounting fixture; drop DRAFT sweep"
+      }
+    },
+    "id": "N2-153",
+    "inventory_line": 179,
+    "original_status": "Yes",
+    "other_references": [],
+    "owner": "T038",
+    "reconsider": true,
+    "title": "Mandatory DFlash/DSpark draft head (DRAFT=3 vs 4/5/6 sweep)"
+  },
+  {
+    "batch": "50B",
+    "coverage": "reviewed",
+    "groks": {
+      "G7": {
+        "row": 75,
+        "source": "neutrino-2 grok 7/EVALUATION.md",
+        "verdict": "NO-GAIN"
+      },
+      "Repo": {
+        "row": 199,
+        "source": "agy-50b-eval/13-reconcile-grok7.md",
+        "verdict": "hold"
+      }
+    },
+    "id": "N2-154",
+    "inventory_line": 180,
+    "original_status": "Yes",
+    "other_references": [],
+    "owner": "T038",
+    "reconsider": false,
+    "title": "--spec-draft-n-ubatch 64 (default) & 32 (coexist/ultra-safe)"
+  },
+  {
+    "batch": null,
+    "coverage": "reference only",
+    "groks": {},
+    "id": "N2-155",
+    "inventory_line": 181,
+    "original_status": "Yes",
+    "other_references": [
+      {
+        "range": false,
+        "row": 46,
+        "source": "grok-agy25/verdicts/N2-156.md"
+      },
+      {
+        "range": false,
+        "row": 46,
+        "source": "neutrino-2 grok 3/evidence/verdicts/N2-156.md"
+      }
+    ],
+    "owner": "T038",
+    "reconsider": false,
+    "title": "--spec-type draft-dspark (kill ngram-mod 48-64 tok misfire & replay bomb)"
+  },
+  {
+    "batch": "25",
+    "coverage": "reviewed",
+    "groks": {
+      "G3": {
+        "row": 17,
+        "source": "neutrino-2 grok 3/RANKING.md",
+        "verdict": "measure-first"
+      }
+    },
+    "id": "N2-156",
+    "inventory_line": 182,
+    "original_status": "No",
+    "other_references": [],
+    "owner": "T038",
+    "reconsider": true,
+    "title": "--spec-ngram-mod-n-min 3 --spec-ngram-mod-n-max 3 (or 4..7) short n-gram drafts"
+  },
+  {
+    "batch": "50B",
+    "coverage": "reviewed",
+    "groks": {
+      "G7": {
+        "row": 78,
+        "source": "neutrino-2 grok 7/EVALUATION.md",
+        "verdict": "ALREADY-RESOLVED"
+      },
+      "Repo": {
+        "row": 202,
+        "source": "agy-50b-eval/13-reconcile-grok7.md",
+        "verdict": "already-resolved keep live triangular path"
+      }
+    },
+    "id": "N2-157",
+    "inventory_line": 183,
+    "original_status": "Yes",
+    "other_references": [],
+    "owner": "T039",
+    "reconsider": false,
+    "title": "Opus Patch 2: Replace draft GGML_OP_CUMSUM with lower-tri ggml_mul_mat"
+  },
+  {
+    "batch": "50A",
+    "coverage": "reviewed",
+    "groks": {
+      "G2": {
+        "row": 37,
+        "source": "neutrino-2 grok 2/verdicts.json",
+        "verdict": "already_covered"
+      },
+      "G8": {
+        "row": 67,
+        "source": "neutrino-2 Grok 8/VERDICTS.md",
+        "verdict": "CLOSE"
+      }
+    },
+    "id": "N2-158",
+    "inventory_line": 184,
+    "original_status": "No",
+    "other_references": [],
+    "owner": "T039",
+    "reconsider": false,
+    "title": "subgroupShuffleUp cumsum_small_f32 shader (alternative to Patch 2)"
+  },
+  {
+    "batch": "50B",
+    "coverage": "reviewed",
+    "groks": {
+      "G7": {
+        "row": 77,
+        "source": "neutrino-2 grok 7/EVALUATION.md",
+        "verdict": "ENABLES-IMPROVEMENT"
+      },
+      "Repo": {
+        "row": 201,
+        "source": "agy-50b-eval/13-reconcile-grok7.md",
+        "verdict": "drop the reuse-savings claim; hold promotion"
+      }
+    },
+    "id": "N2-159",
+    "inventory_line": 185,
+    "original_status": "Experimental",
+    "other_references": [],
+    "owner": "T040",
+    "reconsider": false,
+    "title": "Drop unused 200,058-vocab draft logits (-INF FILL + SET_ROWS scatter)"
+  },
+  {
+    "batch": "50B",
+    "coverage": "reviewed",
+    "groks": {
+      "G7": {
+        "row": 53,
+        "source": "neutrino-2 grok 7/EVALUATION.md",
+        "verdict": "ALREADY-RESOLVED"
+      },
+      "Repo": {
+        "row": 177,
+        "source": "agy-50b-eval/13-reconcile-grok7.md",
+        "verdict": "already-resolved"
+      }
+    },
+    "id": "N2-160",
+    "inventory_line": 186,
+    "original_status": "No",
+    "other_references": [],
+    "owner": "T040",
+    "reconsider": true,
+    "title": "Disable draft backend_sampling (speculative.cpp:1505, read t_h_nextn directly)"
+  },
+  {
+    "batch": "50A",
+    "coverage": "reviewed",
+    "groks": {
+      "G2": {
+        "row": 15,
+        "source": "neutrino-2 grok 2/verdicts.json",
+        "verdict": "undetermined"
+      },
+      "G8": {
+        "row": 48,
+        "source": "neutrino-2 Grok 8/VERDICTS.md",
+        "verdict": "OPEN-DRAFT"
+      }
+    },
+    "id": "N2-161",
+    "inventory_line": 187,
+    "original_status": "Partial",
+    "other_references": [],
+    "owner": "T040",
+    "reconsider": true,
+    "title": "Draft head 1st-step startup warmup (kill 30.48 ms blk#1 spike)"
+  },
+  {
+    "batch": "50B",
+    "coverage": "reviewed",
+    "groks": {
+      "G7": {
+        "row": 76,
+        "source": "neutrino-2 grok 7/EVALUATION.md",
+        "verdict": "NO-GAIN"
+      },
+      "Repo": {
+        "row": 200,
+        "source": "agy-50b-eval/13-reconcile-grok7.md",
+        "verdict": "already-resolved"
+      }
+    },
+    "id": "N2-162",
+    "inventory_line": 188,
+    "original_status": "Yes",
+    "other_references": [],
+    "owner": "T040",
+    "reconsider": false,
+    "title": "Draft TOP_K 8-byte odd-row a_offset/d_offset + topk_argsort intBitsToFloat fix"
+  },
+  {
+    "batch": null,
+    "coverage": "index only",
+    "groks": {},
+    "id": "N2-163",
+    "inventory_line": 189,
+    "original_status": "No",
+    "other_references": [],
+    "owner": "T041",
+    "reconsider": false,
+    "title": "--spec-draft-p-min > 0 confidence-threshold pruning"
+  },
+  {
+    "batch": "25",
+    "coverage": "reviewed",
+    "groks": {
+      "G3": {
+        "row": 16,
+        "source": "neutrino-2 grok 3/RANKING.md",
+        "verdict": "measure-first"
+      }
+    },
+    "id": "N2-164",
+    "inventory_line": 190,
+    "original_status": "Partial",
+    "other_references": [],
+    "owner": "T041",
+    "reconsider": true,
+    "title": "--spec-draft-sampling probabilistic (Opus Test F)"
+  },
+  {
+    "batch": "25",
+    "coverage": "reviewed",
+    "groks": {
+      "G3": {
+        "row": 27,
+        "source": "neutrino-2 grok 3/RANKING.md",
+        "verdict": "drop"
+      }
+    },
+    "id": "N2-165",
+    "inventory_line": 191,
+    "original_status": "No",
+    "other_references": [],
+    "owner": "T042",
+    "reconsider": true,
+    "title": "Adaptive Depth Variant 1 — Fable Item 5 (prob-binned EWMA + draft skipping)"
+  },
+  {
+    "batch": null,
+    "coverage": "index only",
+    "groks": {},
+    "id": "N2-166",
+    "inventory_line": 192,
+    "original_status": "No",
+    "other_references": [],
+    "owner": "T042",
+    "reconsider": true,
+    "title": "Adaptive Depth Variant 2 — Opus Patch 4 (unbinned scalar q + ms[0..8] explore)"
+  },
+  {
+    "batch": "25",
+    "coverage": "reviewed",
+    "groks": {
+      "G3": {
+        "row": 28,
+        "source": "neutrino-2 grok 3/RANKING.md",
+        "verdict": "drop"
+      }
+    },
+    "id": "N2-167",
+    "inventory_line": 193,
+    "original_status": "No",
+    "other_references": [],
+    "owner": "T042",
+    "reconsider": true,
+    "title": "Adaptive Depth Variant 3 — neon-graph-spec (Bayes E[L(k)] using free h_nextn p_top1)"
+  },
+  {
+    "batch": "25",
+    "coverage": "reviewed",
+    "groks": {
+      "G3": {
+        "row": 19,
+        "source": "neutrino-2 grok 3/RANKING.md",
+        "verdict": "measure-first"
+      }
+    },
+    "id": "N2-168",
+    "inventory_line": 194,
+    "original_status": "No",
+    "other_references": [],
+    "owner": "T042",
+    "reconsider": true,
+    "title": "Adaptive Depth Variant 4 — carbon-trellis (renewal-reward K* in {0..3} by KV bucket)"
+  },
+  {
+    "batch": "50A",
+    "coverage": "reviewed",
+    "groks": {
+      "G2": {
+        "row": 27,
+        "source": "neutrino-2 grok 2/verdicts.json",
+        "verdict": "diagnostic_only"
+      },
+      "G8": {
+        "row": 68,
+        "source": "neutrino-2 Grok 8/VERDICTS.md",
+        "verdict": "CLOSE"
+      }
+    },
+    "id": "N2-169",
+    "inventory_line": 195,
+    "original_status": "No",
+    "other_references": [],
+    "owner": "T042",
+    "reconsider": false,
+    "title": "Adaptive Depth Variant 5 — carbon-metal-vs-vk (n_past > 4096 && acc < 0.50 gate)"
+  },
+  {
+    "batch": "25",
+    "coverage": "reviewed",
+    "groks": {
+      "G3": {
+        "row": 18,
+        "source": "neutrino-2 grok 3/RANKING.md",
+        "verdict": "measure-first"
+      }
+    },
+    "id": "N2-170",
+    "inventory_line": 196,
+    "original_status": "No",
+    "other_references": [],
+    "owner": "T042",
+    "reconsider": true,
+    "title": "Adaptive Depth Variant 6 — neon-speculative-v2 (k* in {0..4} + NF NV={5,6} + rs=4)"
+  },
+  {
+    "batch": null,
+    "coverage": "reference only",
+    "groks": {},
+    "id": "N2-171",
+    "inventory_line": 197,
+    "original_status": "No",
+    "other_references": [
+      {
+        "range": false,
+        "row": 13,
+        "source": "agy-50b-eval/04-draft-a.md"
+      },
+      {
+        "range": false,
+        "row": 116,
+        "source": "agy-50b-eval/04-draft-a.md"
+      },
+      {
+        "range": false,
+        "row": 50,
+        "source": "grok-agy25/verdicts/N2-156.md"
+      },
+      {
+        "range": false,
+        "row": 34,
+        "source": "grok-agy25/verdicts/N2-170.md"
+      },
+      {
+        "range": false,
+        "row": 50,
+        "source": "neutrino-2 grok 3/evidence/verdicts/N2-156.md"
+      },
+      {
+        "range": false,
+        "row": 34,
+        "source": "neutrino-2 grok 3/evidence/verdicts/N2-170.md"
+      }
+    ],
+    "owner": "T043",
+    "reconsider": false,
+    "title": "Tree-structured speculative drafting (top-2 branching vs linear DRAFT=3)"
+  },
+  {
+    "batch": "25",
+    "coverage": "reviewed",
+    "groks": {
+      "G3": {
+        "row": 12,
+        "source": "neutrino-2 grok 3/RANKING.md",
+        "verdict": "measure-first"
+      }
+    },
+    "id": "N2-172",
+    "inventory_line": 198,
+    "original_status": "No",
+    "other_references": [],
+    "owner": "T043",
+    "reconsider": true,
+    "title": "Deferred single-graph build_inject_and_draft + fused dflash_ctx_mix_norm"
+  },
+  {
+    "batch": "50B",
+    "coverage": "reviewed",
+    "groks": {
+      "G7": {
+        "row": 54,
+        "source": "neutrino-2 grok 7/EVALUATION.md",
+        "verdict": "ENABLES-IMPROVEMENT"
+      },
+      "Repo": {
+        "row": 178,
+        "source": "agy-50b-eval/13-reconcile-grok7.md",
+        "verdict": "keep"
+      }
+    },
+    "id": "N2-173",
+    "inventory_line": 199,
+    "original_status": "No",
+    "other_references": [],
+    "owner": "T043",
+    "reconsider": true,
+    "title": "Skip t_h_nextn D2H on non-final inject chunks & skip overwritten pos < N-8448 chunks"
+  },
+  {
+    "batch": "50A",
+    "coverage": "reviewed",
+    "groks": {
+      "G2": {
+        "row": 6,
+        "source": "neutrino-2 grok 2/verdicts.json",
+        "verdict": "undetermined"
+      },
+      "G8": {
+        "row": 45,
+        "source": "neutrino-2 Grok 8/VERDICTS.md",
+        "verdict": "OPEN-DRAFT"
+      }
+    },
+    "id": "N2-174",
+    "inventory_line": 200,
+    "original_status": "No",
+    "other_references": [],
+    "owner": "T044",
+    "reconsider": true,
+    "title": "Uncap dflash Layer-1 global window 8,192 -> 16,384 (+8.72 MiB) / Kw=1 prefill"
+  },
+  {
+    "batch": "50A",
+    "coverage": "reviewed",
+    "groks": {
+      "G2": {
+        "row": 7,
+        "source": "neutrino-2 grok 2/verdicts.json",
+        "verdict": "undetermined"
+      },
+      "G8": {
+        "row": 46,
+        "source": "neutrino-2 Grok 8/VERDICTS.md",
+        "verdict": "OPEN-DRAFT"
+      }
+    },
+    "id": "N2-175",
+    "inventory_line": 201,
+    "original_status": "Partial",
+    "other_references": [],
+    "owner": "T044",
+    "reconsider": true,
+    "title": "Draft KV precision -ctkd f16 -ctvd f16 (vs q4_0/q4_0)"
+  },
+  {
+    "batch": "25",
+    "coverage": "reviewed",
+    "groks": {
+      "G3": {
+        "row": 15,
+        "source": "neutrino-2 grok 3/RANKING.md",
+        "verdict": "measure-first"
+      }
+    },
+    "id": "N2-176",
+    "inventory_line": 202,
+    "original_status": "No",
+    "other_references": [],
+    "owner": "T044",
+    "reconsider": true,
+    "title": "Wave32 subgroupShuffleXor in draft Q4_0 mul_mat_vec"
+  },
+  {
+    "batch": null,
+    "coverage": "index only",
+    "groks": {},
+    "id": "N2-177",
+    "inventory_line": 203,
+    "original_status": "Yes",
+    "other_references": [],
+    "owner": "T045",
+    "reconsider": false,
+    "title": "Route B TOSH_DFLASH_ACC_MIN=0 compat env var"
+  },
+  {
+    "batch": "50A",
+    "coverage": "reviewed",
+    "groks": {
+      "G2": {
+        "row": 45,
+        "source": "neutrino-2 grok 2/verdicts.json",
+        "verdict": "drop"
+      },
+      "G8": {
+        "row": 69,
+        "source": "neutrino-2 Grok 8/VERDICTS.md",
+        "verdict": "CLOSE"
+      }
+    },
+    "id": "N2-178",
+    "inventory_line": 204,
+    "original_status": "No",
+    "other_references": [],
+    "owner": "T045",
+    "reconsider": false,
+    "title": "Keep draft tokens/embeddings fully on GPU (covfefe R9700 +2%)"
+  },
+  {
+    "batch": "50A",
+    "coverage": "reviewed",
+    "groks": {
+      "G2": {
+        "row": 41,
+        "source": "neutrino-2 grok 2/verdicts.json",
+        "verdict": "drop"
+      },
+      "G8": {
+        "row": 70,
+        "source": "neutrino-2 Grok 8/VERDICTS.md",
+        "verdict": "CLOSE"
+      }
+    },
+    "id": "N2-179",
+    "inventory_line": 205,
+    "original_status": "No",
+    "other_references": [],
+    "owner": "T045",
+    "reconsider": false,
+    "title": "Async CPU ngram-mod worker"
+  },
+  {
+    "batch": null,
+    "coverage": "index only",
+    "groks": {},
+    "id": "N2-180",
+    "inventory_line": 206,
+    "original_status": "Yes",
+    "other_references": [],
+    "owner": "T046",
+    "reconsider": false,
+    "title": "q4_0/q4_0 KV cache (default target + draft)"
+  },
+  {
+    "batch": "50B",
+    "coverage": "reviewed",
+    "groks": {
+      "G7": {
+        "row": 70,
+        "source": "neutrino-2 grok 7/EVALUATION.md",
+        "verdict": "ALREADY-RESOLVED"
+      },
+      "Repo": {
+        "row": 194,
+        "source": "agy-50b-eval/13-reconcile-grok7.md",
+        "verdict": "already-resolved retain Q4"
+      }
+    },
+    "id": "N2-181",
+    "inventory_line": 207,
+    "original_status": "No",
+    "other_references": [],
+    "owner": "T046",
+    "reconsider": true,
+    "title": "q8_0/q4_0 KV cache (near-lossless keys)"
+  },
+  {
+    "batch": null,
+    "coverage": "index only",
+    "groks": {},
+    "id": "N2-182",
+    "inventory_line": 208,
+    "original_status": "No",
+    "other_references": [],
+    "owner": "T046",
+    "reconsider": false,
+    "title": "q8_0/q8_0 KV cache"
+  },
+  {
+    "batch": "50A",
+    "coverage": "reviewed",
+    "groks": {
+      "G2": {
+        "row": 46,
+        "source": "neutrino-2 grok 2/verdicts.json",
+        "verdict": "drop"
+      },
+      "G8": {
+        "row": 71,
+        "source": "neutrino-2 Grok 8/VERDICTS.md",
+        "verdict": "CLOSE"
+      }
+    },
+    "id": "N2-183",
+    "inventory_line": 209,
+    "original_status": "No",
+    "other_references": [],
+    "owner": "T046",
+    "reconsider": false,
+    "title": "iq4_nl / iq4_xs / q2_0 / q2_k KV cache types (and turbo4 debunk on Route A)"
+  },
+  {
+    "batch": "25",
+    "coverage": "reviewed",
+    "groks": {
+      "G3": {
+        "row": 9,
+        "source": "neutrino-2 grok 3/RANKING.md",
+        "verdict": "measure-first"
+      }
+    },
+    "id": "N2-184",
+    "inventory_line": 210,
+    "original_status": "No",
+    "other_references": [],
+    "owner": "T047",
+    "reconsider": true,
+    "title": "Fuse KV Q4_0 Hadamard rotation into inkling2_clip / Vcur rms_norm"
+  },
+  {
+    "batch": null,
+    "coverage": "index only",
+    "groks": {},
+    "id": "N2-185",
+    "inventory_line": 211,
+    "original_status": "Yes",
+    "other_references": [],
+    "owner": "T047",
+    "reconsider": false,
+    "title": "Native GGML_OP_FLASH_ATTN_EXT + USE_BIAS (vs tatuut FLASH_ATTN_EXT_BANDED)"
+  },
+  {
+    "batch": null,
+    "coverage": "index only",
+    "groks": {},
+    "id": "N2-186",
+    "inventory_line": 212,
+    "original_status": "Yes",
+    "other_references": [],
+    "owner": "T047",
+    "reconsider": false,
+    "title": "dequant_q4_0_transpose (head-major F16 scratch for Q4_0 prefill)"
+  },
+  {
+    "batch": "50B",
+    "coverage": "reviewed",
+    "groks": {
+      "G7": {
+        "row": 55,
+        "source": "neutrino-2 grok 7/EVALUATION.md",
+        "verdict": "ENABLES aligned reads; REJECT 3D/unaligned"
+      },
+      "Repo": {
+        "row": 24,
+        "source": "agy-50b-eval/14-coverage-after-09.md",
+        "verdict": "hold live change; drop 3D/unaligned"
+      }
+    },
+    "id": "N2-187",
+    "inventory_line": 213,
+    "original_status": "No",
+    "other_references": [],
+    "owner": "T047",
+    "reconsider": true,
+    "title": "dequant_q4_0 widen 2xuint+8xhalf2 + dequant_q4_0_transpose 3D grid"
+  },
+  {
+    "batch": null,
+    "coverage": "index only",
+    "groks": {},
+    "id": "N2-188",
+    "inventory_line": 214,
+    "original_status": "Yes",
+    "other_references": [],
+    "owner": "T048",
+    "reconsider": false,
+    "title": "Race-free SubGroupSize==0 shared-memory D_split fallback in flash_attn.comp"
+  },
+  {
+    "batch": "50B",
+    "coverage": "reviewed",
+    "groks": {
+      "G7": {
+        "row": 79,
+        "source": "neutrino-2 grok 7/EVALUATION.md",
+        "verdict": "ALREADY-RESOLVED"
+      },
+      "Repo": {
+        "row": 28,
+        "source": "agy-50b-eval/14-coverage-after-09.md",
+        "verdict": "already-resolved"
+      }
+    },
+    "id": "N2-189",
+    "inventory_line": 215,
+    "original_status": "Yes",
+    "other_references": [],
+    "owner": "T048",
+    "reconsider": true,
+    "title": "Fix FLASH_ATTN_EXT Br=8 row_split=1 VGPR spill cliff at KV>=1,024 (row_split_max_hsk=64)"
+  },
+  {
+    "batch": "50B",
+    "coverage": "reviewed",
+    "groks": {
+      "G7": {
+        "row": 56,
+        "source": "neutrino-2 grok 7/EVALUATION.md",
+        "verdict": "ENABLES-IMPROVEMENT"
+      },
+      "Repo": {
+        "row": 25,
+        "source": "agy-50b-eval/14-coverage-after-09.md",
+        "verdict": "hold"
+      }
+    },
+    "id": "N2-190",
+    "inventory_line": 216,
+    "original_status": "No",
+    "other_references": [],
+    "owner": "T048",
+    "reconsider": true,
+    "title": "USE_MASK_OPT Wave32 (subgroupShuffleXor / shmem atomicOr)"
+  },
+  {
+    "batch": "50B",
+    "coverage": "reviewed",
+    "groks": {
+      "G7": {
+        "row": 57,
+        "source": "neutrino-2 grok 7/EVALUATION.md",
+        "verdict": "REJECT"
+      },
+      "Repo": {
+        "row": 26,
+        "source": "agy-50b-eval/14-coverage-after-09.md",
+        "verdict": "drop"
+      }
+    },
+    "id": "N2-191",
+    "inventory_line": 217,
+    "original_status": "No",
+    "other_references": [],
+    "owner": "T048",
+    "reconsider": true,
+    "title": "MASK_OPT_ALL_ZERO_PAST_EXTENT (skip 88-93% of global KV USE_BIAS staging)"
+  },
+  {
+    "batch": "50B",
+    "coverage": "reviewed",
+    "groks": {
+      "G7": {
+        "row": 58,
+        "source": "neutrino-2 grok 7/EVALUATION.md",
+        "verdict": "ENABLES-IMPROVEMENT"
+      },
+      "Repo": {
+        "row": 27,
+        "source": "agy-50b-eval/14-coverage-after-09.md",
+        "verdict": "drop current patch; keep live positions unchanged"
+      }
+    },
+    "id": "N2-192",
+    "inventory_line": 218,
+    "original_status": "Partial",
+    "other_references": [],
+    "owner": "T049",
+    "reconsider": true,
+    "title": "thread_local buf_relative_pos + persistent GPU pos_k[16384]"
+  },
+  {
+    "batch": "50A",
+    "coverage": "reviewed",
+    "groks": {
+      "G2": {
+        "row": 38,
+        "source": "neutrino-2 grok 2/verdicts.json",
+        "verdict": "already_covered"
+      },
+      "G8": {
+        "row": 72,
+        "source": "neutrino-2 Grok 8/VERDICTS.md",
+        "verdict": "DIAGNOSTIC"
+      }
+    },
+    "id": "N2-193",
+    "inventory_line": 219,
+    "original_status": "Yes",
+    "other_references": [],
+    "owner": "T049",
+    "reconsider": false,
+    "title": "Fix do_checkpoint ignoring cache_prompt==false (server-context.cpp:4432)"
+  },
+  {
+    "batch": "50A",
+    "coverage": "reviewed",
+    "groks": {
+      "G2": {
+        "row": 16,
+        "source": "neutrino-2 grok 2/verdicts.json",
+        "verdict": "undetermined"
+      },
+      "G8": {
+        "row": 47,
+        "source": "neutrino-2 Grok 8/VERDICTS.md",
+        "verdict": "DIAGNOSTIC"
+      }
+    },
+    "id": "N2-194",
+    "inventory_line": 220,
+    "original_status": "Partial",
+    "other_references": [],
+    "owner": "T049",
+    "reconsider": true,
+    "title": "--ctx-checkpoints 32 --checkpoint-min-step 1024 + --slot-save-path SCKP vs --ctx-checkpoints 0 --cache-ram 0"
+  },
+  {
+    "batch": "50A",
+    "coverage": "reviewed",
+    "groks": {
+      "G2": {
+        "row": 28,
+        "source": "neutrino-2 grok 2/verdicts.json",
+        "verdict": "diagnostic_only"
+      },
+      "G8": {
+        "row": 73,
+        "source": "neutrino-2 Grok 8/VERDICTS.md",
+        "verdict": "DIAGNOSTIC"
+      }
+    },
+    "id": "N2-195",
+    "inventory_line": 221,
+    "original_status": "No",
+    "other_references": [],
+    "owner": "T049",
+    "reconsider": false,
+    "title": "print_timings_pp 1-ubatch lag fix"
+  },
+  {
+    "batch": "50B",
+    "coverage": "reviewed",
+    "groks": {
+      "G7": {
+        "row": 71,
+        "source": "neutrino-2 grok 7/EVALUATION.md",
+        "verdict": "BLOCKED"
+      },
+      "Repo": {
+        "row": 195,
+        "source": "agy-50b-eval/13-reconcile-grok7.md",
+        "verdict": "blocked larger batches"
+      }
+    },
+    "id": "N2-196",
+    "inventory_line": 222,
+    "original_status": "No",
+    "other_references": [],
+    "owner": "T050",
+    "reconsider": true,
+    "title": "-b 512 -ub 512 prefill mode (vs -ub 256 default vs -ub 128 ultra-safe)"
+  },
+  {
+    "batch": "50B",
+    "coverage": "reviewed",
+    "groks": {
+      "G7": {
+        "row": 72,
+        "source": "neutrino-2 grok 7/EVALUATION.md",
+        "verdict": "BLOCKED"
+      },
+      "Repo": {
+        "row": 196,
+        "source": "agy-50b-eval/13-reconcile-grok7.md",
+        "verdict": "blocked 32K; calibration did not hold"
+      }
+    },
+    "id": "N2-197",
+    "inventory_line": 223,
+    "original_status": "Partial",
+    "other_references": [],
+    "owner": "T050",
+    "reconsider": true,
+    "title": "32K context + DRAFT=3 profile (5,122 MiB patched / 5,175 MiB CLI-only) & 32K DRAFT=0 (4,945 MiB)"
+  },
+  {
+    "batch": null,
+    "coverage": "index only",
+    "groks": {},
+    "id": "N2-198",
+    "inventory_line": 224,
+    "original_status": "Yes",
+    "other_references": [],
+    "owner": "T051",
+    "reconsider": false,
+    "title": "Pin token_embd.weight to CPU (-ot token_embd.weight=CPU)"
+  },
+  {
+    "batch": null,
+    "coverage": "index only",
+    "groks": {},
+    "id": "N2-199",
+    "inventory_line": 225,
+    "original_status": "No",
+    "other_references": [],
+    "owner": "T051",
+    "reconsider": false,
+    "title": "Move token_embd to GPU via Q6_K/Q5_0/Q4_K/Q4_0/Q3_K/Q2_K/IQ2_XXS or tiered (32K Q6_K+65K Q4_0+102K IQ2_XXS) / hybrid split"
+  },
+  {
+    "batch": null,
+    "coverage": "reference only",
+    "groks": {},
+    "id": "N2-200",
+    "inventory_line": 226,
+    "original_status": "No",
+    "other_references": [
+      {
+        "range": false,
+        "row": 13,
+        "source": "agy-50b-eval/04-draft-a.md"
+      },
+      {
+        "range": false,
+        "row": 24,
+        "source": "agy-50b-eval/11-memory-quality.md"
+      },
+      {
+        "range": false,
+        "row": 30,
+        "source": "neutrino-2 grok 7/README.md"
+      },
+      {
+        "range": false,
+        "row": 874,
+        "source": "neutrino-2 grok 7/n2-242-launcher/sources/run-neutrino2-imac.stage-launcher.sh"
+      }
+    ],
+    "owner": "T051",
+    "reconsider": false,
+    "title": "--no-mmap / --load-mode none (resident GART conflict!)"
+  },
+  {
+    "batch": null,
+    "coverage": "index only",
+    "groks": {},
+    "id": "N2-201",
+    "inventory_line": 227,
+    "original_status": "Partial",
+    "other_references": [],
+    "owner": "T051",
+    "reconsider": false,
+    "title": "--mlock + ulimit -l = unlimited (wire CPU_Mapped token_embd in RAM)"
+  },
+  {
+    "batch": "50B",
+    "coverage": "reviewed",
+    "groks": {
+      "G7": {
+        "row": 59,
+        "source": "neutrino-2 grok 7/EVALUATION.md",
+        "verdict": "ENABLES-IMPROVEMENT"
+      },
+      "Repo": {
+        "row": 183,
+        "source": "agy-50b-eval/13-reconcile-grok7.md",
+        "verdict": "hold"
+      }
+    },
+    "id": "N2-202",
+    "inventory_line": 228,
+    "original_status": "Partial",
+    "other_references": [],
+    "owner": "T051",
+    "reconsider": true,
+    "title": "-otd draft_embd.weight=CPU (-40.57 MiB VRAM)"
+  },
+  {
+    "batch": "50A",
+    "coverage": "reviewed",
+    "groks": {
+      "G2": {
+        "row": 29,
+        "source": "neutrino-2 grok 2/verdicts.json",
+        "verdict": "diagnostic_only"
+      },
+      "G8": {
+        "row": 74,
+        "source": "neutrino-2 Grok 8/VERDICTS.md",
+        "verdict": "CLOSE"
+      }
+    },
+    "id": "N2-203",
+    "inventory_line": 229,
+    "original_status": "No",
+    "other_references": [],
+    "owner": "T051",
+    "reconsider": false,
+    "title": "LLAMA_DFLASH_DEV=0 (disable GPU layer_inp_dev buffer)"
+  },
+  {
+    "batch": null,
+    "coverage": "index only",
+    "groks": {},
+    "id": "N2-204",
+    "inventory_line": 230,
+    "original_status": "Yes",
+    "other_references": [],
+    "owner": "T052",
+    "reconsider": false,
+    "title": "Mandatory -np 1 (--parallel 1) on llama-server"
+  },
+  {
+    "batch": null,
+    "coverage": "index only",
+    "groks": {},
+    "id": "N2-205",
+    "inventory_line": 231,
+    "original_status": "Yes",
+    "other_references": [],
+    "owner": "T052",
+    "reconsider": false,
+    "title": "Reorder llm->build_layer_inp_dev() before llm->build_logits()"
+  },
+  {
+    "batch": "50B",
+    "coverage": "reviewed",
+    "groks": {
+      "G7": {
+        "row": 69,
+        "source": "neutrino-2 grok 7/EVALUATION.md",
+        "verdict": "BLOCKED"
+      },
+      "Repo": {
+        "row": 193,
+        "source": "agy-50b-eval/13-reconcile-grok7.md",
+        "verdict": "hold admission revision; blocked current ledger"
+      }
+    },
+    "id": "N2-206",
+    "inventory_line": 232,
+    "original_status": "Yes",
+    "other_references": [],
+    "owner": "T052",
+    "reconsider": true,
+    "title": "Fix 7 VRAM estimator bugs in run-neutrino2-imac.sh"
+  },
+  {
+    "batch": "50B",
+    "coverage": "reviewed",
+    "groks": {
+      "G7": {
+        "row": 60,
+        "source": "neutrino-2 grok 7/EVALUATION.md",
+        "verdict": "BLOCKED"
+      },
+      "Repo": {
+        "row": 184,
+        "source": "agy-50b-eval/13-reconcile-grok7.md",
+        "verdict": "blocked promotion; hold one-factor poll"
+      }
+    },
+    "id": "N2-207",
+    "inventory_line": 233,
+    "original_status": "Experimental",
+    "other_references": [],
+    "owner": "T053",
+    "reconsider": true,
+    "title": "Coexistence host flags: -t 1 -tb 2 --poll 0 --poll-batch 0 --spec-draft-poll 0 --spec-draft-poll-batch 0 --threads-http 2 --backend-sampling"
+  },
+  {
+    "batch": null,
+    "coverage": "index only",
+    "groks": {},
+    "id": "N2-208",
+    "inventory_line": 234,
+    "original_status": "No",
+    "other_references": [],
+    "owner": "T054",
+    "reconsider": true,
+    "title": "Balanced 48+48 GB DIMM swap (DDR4 24.96 -> 34.5-36.3 GB/s)"
+  },
+  {
+    "batch": null,
+    "coverage": "reference only",
+    "groks": {},
+    "id": "N2-209",
+    "inventory_line": 235,
+    "original_status": "No",
+    "other_references": [
+      {
+        "range": false,
+        "row": 154,
+        "source": "agy-50b-eval/00-live-constraints.md"
+      }
+    ],
+    "owner": "T054",
+    "reconsider": true,
+    "title": "Proactive T2 blower curve (Macs Fan Control / TG Pro: 72C -> 87C full 2,924 RPM)"
+  },
+  {
+    "batch": null,
+    "coverage": "index only",
+    "groks": {},
+    "id": "N2-210",
+    "inventory_line": 236,
+    "original_status": "No",
+    "other_references": [],
+    "owner": "T054",
+    "reconsider": false,
+    "title": "Lower internal 5K display brightness to 40-60%"
+  },
+  {
+    "batch": null,
+    "coverage": "index only",
+    "groks": {},
+    "id": "N2-211",
+    "inventory_line": 237,
+    "original_status": "No",
+    "other_references": [],
+    "owner": "T054",
+    "reconsider": false,
+    "title": "Pause Spotlight / Time Machine / Photos indexing during heavy runs"
+  },
+  {
+    "batch": "50B",
+    "coverage": "reviewed",
+    "groks": {
+      "G7": {
+        "row": 67,
+        "source": "neutrino-2 grok 7/EVALUATION.md",
+        "verdict": "ENABLES-IMPROVEMENT"
+      },
+      "Repo": {
+        "row": 191,
+        "source": "agy-50b-eval/13-reconcile-grok7.md",
+        "verdict": "keep"
+      }
+    },
+    "id": "N2-212",
+    "inventory_line": 238,
+    "original_status": "No",
+    "other_references": [],
+    "owner": "T054",
+    "reconsider": true,
+    "title": "T_gpu <= 68C pre-run cooldown + GPU/mem clocks logged in vram_watchdog.py"
+  },
+  {
+    "batch": null,
+    "coverage": "index only",
+    "groks": {},
+    "id": "N2-213",
+    "inventory_line": 239,
+    "original_status": "Yes",
+    "other_references": [],
+    "owner": "T055",
+    "reconsider": false,
+    "title": "QOS_CLASS_USER_INTERACTIVE + Mach tag 0x1 on Neutrino-2 GPU thread"
+  },
+  {
+    "batch": null,
+    "coverage": "index only",
+    "groks": {},
+    "id": "N2-214",
+    "inventory_line": 240,
+    "original_status": "Partial",
+    "other_references": [],
+    "owner": "T055",
+    "reconsider": true,
+    "title": "QOS_CLASS_UTILITY (-12) + Mach affinity tags 0x200+i on UsualKettle threads"
+  },
+  {
+    "batch": "50B",
+    "coverage": "reviewed",
+    "groks": {
+      "G7": {
+        "row": 66,
+        "source": "neutrino-2 grok 7/EVALUATION.md",
+        "verdict": "IMPROVE"
+      },
+      "Repo": {
+        "row": 190,
+        "source": "agy-50b-eval/13-reconcile-grok7.md",
+        "verdict": "already-resolved offline fixture copy; drop live auto-kill"
+      }
+    },
+    "id": "N2-215",
+    "inventory_line": 241,
+    "original_status": "No",
+    "other_references": [],
+    "owner": "T055",
+    "reconsider": true,
+    "title": "vram_watchdog.py auto-kill / hard enforcement (vs observe-only)"
+  },
+  {
+    "batch": "50B",
+    "coverage": "reviewed",
+    "groks": {
+      "G7": {
+        "row": 61,
+        "source": "neutrino-2 grok 7/EVALUATION.md",
+        "verdict": "ENABLES-IMPROVEMENT"
+      },
+      "Repo": {
+        "row": 185,
+        "source": "agy-50b-eval/13-reconcile-grok7.md",
+        "verdict": "already-resolved missing interval; hold delay attribution"
+      }
+    },
+    "id": "N2-216",
+    "inventory_line": 242,
+    "original_status": "No",
+    "other_references": [],
+    "owner": "T056",
+    "reconsider": true,
+    "title": "GGML_VK_PERF_LOGGER=1 1-op timestamp bleed fix (writeTimestamp after sync_buffers)"
+  },
+  {
+    "batch": "25",
+    "coverage": "reviewed",
+    "groks": {
+      "G3": {
+        "row": 21,
+        "source": "neutrino-2 grok 3/RANKING.md",
+        "verdict": "measure-first"
+      }
+    },
+    "id": "N2-217",
+    "inventory_line": 243,
+    "original_status": "No",
+    "other_references": [],
+    "owner": "T056",
+    "reconsider": true,
+    "title": "Knockout timing switch & per-step dispatch counter"
+  },
+  {
+    "batch": null,
+    "coverage": "index only",
+    "groks": {},
+    "id": "N2-218",
+    "inventory_line": 244,
+    "original_status": "Partial",
+    "other_references": [],
+    "owner": "T057",
+    "reconsider": true,
+    "title": "Profile 1 coexist ('Gen While You Gen' — 0.11-0.15% CPU, <0.5 W, 37 KiB/step PCIe)"
+  },
+  {
+    "batch": null,
+    "coverage": "index only",
+    "groks": {},
+    "id": "N2-219",
+    "inventory_line": 245,
+    "original_status": "Yes",
+    "other_references": [],
+    "owner": "T057",
+    "reconsider": false,
+    "title": "kettle_vk_gate_macos.hpp (/kettle_gpu_gate_v1 256 B SHM producer)"
+  },
+  {
+    "batch": null,
+    "coverage": "index only",
+    "groks": {},
+    "id": "N2-220",
+    "inventory_line": 246,
+    "original_status": "Yes",
+    "other_references": [],
+    "owner": "T057",
+    "reconsider": false,
+    "title": "KETTLE_SQ_TSC_FALLBACK + 4x/16x _mm_pause() spin pacing"
+  },
+  {
+    "batch": null,
+    "coverage": "index only",
+    "groks": {},
+    "id": "N2-221",
+    "inventory_line": 247,
+    "original_status": "Yes",
+    "other_references": [],
+    "owner": "T057",
+    "reconsider": false,
+    "title": "kettle_router.py zero-root AppleSMC 4-band thermal governor (TCXc/TG0D/TG1D/PZ0G)"
+  },
+  {
+    "batch": null,
+    "coverage": "index only",
+    "groks": {},
+    "id": "N2-222",
+    "inventory_line": 248,
+    "original_status": "Yes",
+    "other_references": [],
+    "owner": "T057",
+    "reconsider": true,
+    "title": "imac-coexist.toml UsualKettle preset (3C decode / 4C prefill, 12 GiB RSS)"
+  },
+  {
+    "batch": null,
+    "coverage": "index only",
+    "groks": {},
+    "id": "N2-223",
+    "inventory_line": 249,
+    "original_status": "Yes",
+    "other_references": [],
+    "owner": "T058",
+    "reconsider": false,
+    "title": "Profile 2 coop-boost: kettle_coop_client.hpp + coop_ring.hpp ABI v2 (/kettle_coop_n2)"
+  },
+  {
+    "batch": null,
+    "coverage": "reference only",
+    "groks": {},
+    "id": "N2-224",
+    "inventory_line": 250,
+    "original_status": "Yes",
+    "other_references": [
+      {
+        "range": false,
+        "row": 235,
+        "source": "agy-50b-eval/00-live-constraints.md"
+      },
+      {
+        "range": false,
+        "row": 16,
+        "source": "agy-50b-eval/10-quality-guards.md"
+      },
+      {
+        "range": false,
+        "row": 30,
+        "source": "neutrino-2 grok 7/README.md"
+      }
+    ],
+    "owner": "T058",
+    "reconsider": true,
+    "title": "--kettle-coop-enforce (--mode auto) live token masking/pruning"
+  },
+  {
+    "batch": "50B",
+    "coverage": "reviewed",
+    "groks": {
+      "G7": {
+        "row": 73,
+        "source": "neutrino-2 grok 7/EVALUATION.md",
+        "verdict": "ENABLES-IMPROVEMENT"
+      },
+      "Repo": {
+        "row": 197,
+        "source": "agy-50b-eval/13-reconcile-grok7.md",
+        "verdict": "already-resolved offline every-byte sweep; drop enforce"
+      }
+    },
+    "id": "N2-225",
+    "inventory_line": 251,
+    "original_status": "No",
+    "other_references": [],
+    "owner": "T058",
+    "reconsider": true,
+    "title": "<think>/prose-safe kettle-coopd gating (JSON/tool/code-block scoped)"
+  },
+  {
+    "batch": "25",
+    "coverage": "reviewed",
+    "groks": {
+      "G3": {
+        "row": 31,
+        "source": "neutrino-2 grok 3/RANKING.md",
+        "verdict": "drop"
+      }
+    },
+    "id": "N2-226",
+    "inventory_line": 252,
+    "original_status": "No",
+    "other_references": [],
+    "owner": "T058",
+    "reconsider": true,
+    "title": "OnlineSuffixAutomaton (16K window, 1.125 MiB L3) in kettle-coopd"
+  },
+  {
+    "batch": "25",
+    "coverage": "reviewed",
+    "groks": {
+      "G3": {
+        "row": 32,
+        "source": "neutrino-2 grok 3/RANKING.md",
+        "verdict": "drop"
+      }
+    },
+    "id": "N2-227",
+    "inventory_line": 253,
+    "original_status": "No",
+    "other_references": [],
+    "owner": "T058",
+    "reconsider": true,
+    "title": "3-stage SyntaxVerifier (2.35 MiB L3) in kettle-coopd"
+  },
+  {
+    "batch": "25",
+    "coverage": "reviewed",
+    "groks": {
+      "G3": {
+        "row": 33,
+        "source": "neutrino-2 grok 3/RANKING.md",
+        "verdict": "drop"
+      }
+    },
+    "id": "N2-228",
+    "inventory_line": 254,
+    "original_status": "No",
+    "other_references": [],
+    "owner": "T058",
+    "reconsider": true,
+    "title": "EClusterJobKind::ToolResultPreTokenize on idle CPU cores"
+  },
+  {
+    "batch": null,
+    "coverage": "reference only",
+    "groks": {},
+    "id": "N2-229",
+    "inventory_line": 255,
+    "original_status": "No",
+    "other_references": [
+      {
+        "range": true,
+        "row": 13,
+        "source": "agy-50b-eval/04-draft-a.md"
+      },
+      {
+        "range": true,
+        "row": 151,
+        "source": "agy-50b-eval/04-draft-a.md"
+      },
+      {
+        "range": true,
+        "row": 24,
+        "source": "agy-50b-eval/11-memory-quality.md"
+      }
+    ],
+    "owner": "T059",
+    "reconsider": false,
+    "title": "Mode B.2 (i): Run neutrino-2-draft on CPU (seq or shadow)"
+  },
+  {
+    "batch": null,
+    "coverage": "reference only",
+    "groks": {},
+    "id": "N2-230",
+    "inventory_line": 256,
+    "original_status": "No",
+    "other_references": [
+      {
+        "range": true,
+        "row": 13,
+        "source": "agy-50b-eval/04-draft-a.md"
+      },
+      {
+        "range": true,
+        "row": 151,
+        "source": "agy-50b-eval/04-draft-a.md"
+      },
+      {
+        "range": true,
+        "row": 24,
+        "source": "agy-50b-eval/11-memory-quality.md"
+      }
+    ],
+    "owner": "T059",
+    "reconsider": false,
+    "title": "Mode B.2 (ii): Run output.nf_tail (101.7K rows) on CPU"
+  },
+  {
+    "batch": null,
+    "coverage": "reference only",
+    "groks": {},
+    "id": "N2-231",
+    "inventory_line": 257,
+    "original_status": "No",
+    "other_references": [
+      {
+        "range": true,
+        "row": 13,
+        "source": "agy-50b-eval/04-draft-a.md"
+      },
+      {
+        "range": true,
+        "row": 151,
+        "source": "agy-50b-eval/04-draft-a.md"
+      },
+      {
+        "range": true,
+        "row": 24,
+        "source": "agy-50b-eval/11-memory-quality.md"
+      }
+    ],
+    "owner": "T059",
+    "reconsider": false,
+    "title": "Mode B.2 (ii-b): Repack token_embd in Kettle R4K4/R8K4"
+  },
+  {
+    "batch": null,
+    "coverage": "reference only",
+    "groks": {},
+    "id": "N2-232",
+    "inventory_line": 258,
+    "original_status": "No",
+    "other_references": [
+      {
+        "range": true,
+        "row": 13,
+        "source": "agy-50b-eval/04-draft-a.md"
+      },
+      {
+        "range": true,
+        "row": 151,
+        "source": "agy-50b-eval/04-draft-a.md"
+      },
+      {
+        "range": true,
+        "row": 24,
+        "source": "agy-50b-eval/11-memory-quality.md"
+      }
+    ],
+    "owner": "T059",
+    "reconsider": false,
+    "title": "Mode B.2 (iii-a): Cold experts / <=32K cold global KV on CPU"
+  },
+  {
+    "batch": null,
+    "coverage": "reference only",
+    "groks": {},
+    "id": "N2-233",
+    "inventory_line": 259,
+    "original_status": "No",
+    "other_references": [
+      {
+        "range": true,
+        "row": 13,
+        "source": "agy-50b-eval/04-draft-a.md"
+      },
+      {
+        "range": true,
+        "row": 151,
+        "source": "agy-50b-eval/04-draft-a.md"
+      },
+      {
+        "range": true,
+        "row": 24,
+        "source": "agy-50b-eval/11-memory-quality.md"
+      }
+    ],
+    "owner": "T059",
+    "reconsider": true,
+    "title": "Mode B.2 (iii-b): Hybrid 64K-128K Cold Global KV via kv_flash_attn.hpp"
+  },
+  {
+    "batch": null,
+    "coverage": "reference only",
+    "groks": {},
+    "id": "N2-234",
+    "inventory_line": 260,
+    "original_status": "No",
+    "other_references": [
+      {
+        "range": true,
+        "row": 13,
+        "source": "agy-50b-eval/04-draft-a.md"
+      },
+      {
+        "range": true,
+        "row": 151,
+        "source": "agy-50b-eval/04-draft-a.md"
+      },
+      {
+        "range": true,
+        "row": 24,
+        "source": "agy-50b-eval/11-memory-quality.md"
+      }
+    ],
+    "owner": "T059",
+    "reconsider": false,
+    "title": "Mode B.2 (iv): Independent 0.5-3B CPU drafter"
+  },
+  {
+    "batch": null,
+    "coverage": "index only",
+    "groks": {},
+    "id": "N2-235",
+    "inventory_line": 261,
+    "original_status": "Yes",
+    "other_references": [],
+    "owner": "T060",
+    "reconsider": false,
+    "title": "Persistent default LaunchAgent managed Neutrino-2 service (local API, OpenAI API, alias neutrino-2)"
+  },
+  {
+    "batch": null,
+    "coverage": "index only",
+    "groks": {},
+    "id": "N2-236",
+    "inventory_line": 262,
+    "original_status": "Yes",
+    "other_references": [],
+    "owner": "T060",
+    "reconsider": false,
+    "title": "Non-Desktop runtime copy (Application Support)"
+  },
+  {
+    "batch": null,
+    "coverage": "index only",
+    "groks": {},
+    "id": "N2-237",
+    "inventory_line": 263,
+    "original_status": "Yes",
+    "other_references": [],
+    "owner": "T060",
+    "reconsider": false,
+    "title": "Retire Gemma & rogue Qwen2.5-Coder autostarts (preserve :8090 adapter)"
+  },
+  {
+    "batch": null,
+    "coverage": "index only",
+    "groks": {},
+    "id": "N2-238",
+    "inventory_line": 264,
+    "original_status": "Yes",
+    "other_references": [],
+    "owner": "T060",
+    "reconsider": false,
+    "title": "OpenCode v2.1.3 #xhigh variants config + /usr/local/bin/opencode-neutrino"
+  },
+  {
+    "batch": null,
+    "coverage": "index only",
+    "groks": {},
+    "id": "N2-239",
+    "inventory_line": 265,
+    "original_status": "Yes",
+    "other_references": [],
+    "owner": "T061",
+    "reconsider": false,
+    "title": "imac_guard.py shlex ps scanner + strict /slots & /health JSON + VulkanSDK scrubber"
+  },
+  {
+    "batch": null,
+    "coverage": "index only",
+    "groks": {},
+    "id": "N2-240",
+    "inventory_line": 266,
+    "original_status": "Yes",
+    "other_references": [],
+    "owner": "T061",
+    "reconsider": false,
+    "title": "start-neutrino2-imac check_neutrino_live heredoc/stdin fix"
+  },
+  {
+    "batch": null,
+    "coverage": "index only",
+    "groks": {},
+    "id": "N2-241",
+    "inventory_line": 267,
+    "original_status": "No",
+    "other_references": [],
+    "owner": "T061",
+    "reconsider": true,
+    "title": "Stage & promote offline v2 reliability patches to live GitHub repo"
+  },
+  {
+    "batch": "50B",
+    "coverage": "reviewed",
+    "groks": {
+      "G7": {
+        "row": 65,
+        "source": "neutrino-2 grok 7/EVALUATION.md",
+        "verdict": "IMPROVE"
+      },
+      "Repo": {
+        "row": 189,
+        "source": "agy-50b-eval/13-reconcile-grok7.md",
+        "verdict": "already-resolved offline copy; hold live install"
+      }
+    },
+    "id": "N2-242",
+    "inventory_line": 268,
+    "original_status": "No",
+    "other_references": [],
+    "owner": "T061",
+    "reconsider": true,
+    "title": "Close run-neutrino2-imac.sh post-preflight passthrough args bypass"
+  },
+  {
+    "batch": null,
+    "coverage": "reference only",
+    "groks": {},
+    "id": "N2-243",
+    "inventory_line": 269,
+    "original_status": "Yes",
+    "other_references": [
+      {
+        "range": false,
+        "row": 179,
+        "source": "agy-50b-eval/00-live-constraints.md"
+      },
+      {
+        "range": false,
+        "row": 270,
+        "source": "agy-50b-eval/00-live-constraints.md"
+      },
+      {
+        "range": false,
+        "row": 14,
+        "source": "agy-50b-eval/02-priority-244-255-081.md"
+      },
+      {
+        "range": false,
+        "row": 13,
+        "source": "agy-50b-eval/04-draft-a.md"
+      },
+      {
+        "range": false,
+        "row": 11,
+        "source": "agy-50b-eval/05-draft-b.md"
+      },
+      {
+        "range": false,
+        "row": 25,
+        "source": "agy-50b-eval/08-graph-submit.md"
+      },
+      {
+        "range": false,
+        "row": 30,
+        "source": "neutrino-2 grok 7/README.md"
+      }
+    ],
+    "owner": "T062",
+    "reconsider": false,
+    "title": "Exclude giant TOP_K(ne=[524299,1,2,1], k=1023, ties=1) & require GPU isolation for test-backend-ops"
+  },
+  {
+    "batch": "50B",
+    "coverage": "reviewed",
+    "groks": {
+      "G7": {
+        "row": 34,
+        "source": "neutrino-2 grok 7/EVALUATION.md",
+        "verdict": "ALREADY-RESOLVED"
+      },
+      "Repo": {
+        "row": 158,
+        "source": "agy-50b-eval/13-reconcile-grok7.md",
+        "verdict": "already-resolved for the gate rule; device attribution blocked"
+      }
+    },
+    "id": "N2-244",
+    "inventory_line": 270,
+    "original_status": "No",
+    "other_references": [],
+    "owner": "T063",
+    "reconsider": true,
+    "title": "Attribute llama-perplexity G7/G8 unexplained 210-229 MiB GART/SysMem & q8/q4 +443 MiB delta"
+  },
+  {
+    "batch": null,
+    "coverage": "index only",
+    "groks": {},
+    "id": "N2-245",
+    "inventory_line": 271,
+    "original_status": "No",
+    "other_references": [],
+    "owner": "T064",
+    "reconsider": false,
+    "title": "Fix stale '22 CUs' in docs/RDNA1-5500XT-ARCHITECTURE.md & re-sync public repo"
+  },
+  {
+    "batch": null,
+    "coverage": "index only",
+    "groks": {},
+    "id": "N2-246",
+    "inventory_line": 272,
+    "original_status": "Yes",
+    "other_references": [],
+    "owner": "T064",
+    "reconsider": false,
+    "title": "Use /usr/bin/python3 (avoid wedged /usr/local/bin/python3) & thinking-model cluster_dispatch.py"
+  },
+  {
+    "batch": "50B",
+    "coverage": "reviewed",
+    "groks": {
+      "G7": {
+        "row": 63,
+        "source": "neutrino-2 grok 7/EVALUATION.md",
+        "verdict": "ENABLES-IMPROVEMENT"
+      },
+      "Repo": {
+        "row": 187,
+        "source": "agy-50b-eval/13-reconcile-grok7.md",
+        "verdict": "already-resolved offline grader split; historical regrade blocked"
+      }
+    },
+    "id": "N2-247",
+    "inventory_line": 273,
+    "original_status": "No",
+    "other_references": [],
+    "owner": "T064",
+    "reconsider": true,
+    "title": "Re-run affected Q4/Q4 vs Q8/Q4 items (code_03 fixed, code_09 uncapped, p1_factual uncapped)"
+  },
+  {
+    "batch": null,
+    "coverage": "index only",
+    "groks": {},
+    "id": "N2-248",
+    "inventory_line": 274,
+    "original_status": "No",
+    "other_references": [],
+    "owner": "T064",
+    "reconsider": false,
+    "title": "muse spark 1.3 max via muse code / MacBook qwen4-35b coding dispatch"
+  },
+  {
+    "batch": "50B",
+    "coverage": "reviewed",
+    "groks": {
+      "G7": {
+        "row": 68,
+        "source": "neutrino-2 grok 7/EVALUATION.md",
+        "verdict": "BLOCKED"
+      },
+      "Repo": {
+        "row": 192,
+        "source": "agy-50b-eval/13-reconcile-grok7.md",
+        "verdict": "already-resolved toy counts cannot identify ordering; blocked real table"
+      }
+    },
+    "id": "N2-249",
+    "inventory_line": 275,
+    "original_status": "Yes",
+    "other_references": [],
+    "owner": "T065",
+    "reconsider": true,
+    "title": "test-llama-archs -a inkling2_loop barrier-group counting (GGML_VK_PERF_LOGGER_CONCURRENT=1 & SYNC_LOGGER=1)"
+  },
+  {
+    "batch": null,
+    "coverage": "index only",
+    "groks": {},
+    "id": "N2-250",
+    "inventory_line": 276,
+    "original_status": "Yes",
+    "other_references": [],
+    "owner": "T065",
+    "reconsider": false,
+    "title": "Diagnostic escape hatches (TOSH_DBM_FUSE_DISABLE=1, GGML_VK_DISABLE_GRAPH_OPTIMIZE=1, GGML_VK_FA_QTOK_FOLD_DISABLE=1, GGML_VK_DISABLE_AMD_MOLTENVK_SHUFFLE=1)"
+  },
+  {
+    "batch": null,
+    "coverage": "index only",
+    "groks": {},
+    "id": "N2-251",
+    "inventory_line": 277,
+    "original_status": "Yes",
+    "other_references": [],
+    "owner": "T065",
+    "reconsider": false,
+    "title": "probe_vk_5500xt & public MIT fork build-imac-vulkan.sh"
+  },
+  {
+    "batch": null,
+    "coverage": "index only",
+    "groks": {},
+    "id": "N2-252",
+    "inventory_line": 278,
+    "original_status": "Yes",
+    "other_references": [],
+    "owner": "T065",
+    "reconsider": false,
+    "title": "Check remaining non-NEUTRINO2 global rule: Comet Lake pure-AVX2 KLAT_E8_128 ban"
+  },
+  {
+    "batch": null,
+    "coverage": "index only",
+    "groks": {},
+    "id": "N2-253",
+    "inventory_line": 279,
+    "original_status": "Yes",
+    "other_references": [],
+    "owner": "T066",
+    "reconsider": false,
+    "title": "Trellis TB exact cycle model validation (597.1 MB = 2.67 ms BW floor, 61.40 lane-cycles vs ~62 VALU = 99% VALU-bound)"
+  },
+  {
+    "batch": null,
+    "coverage": "index only",
+    "groks": {},
+    "id": "N2-254",
+    "inventory_line": 280,
+    "original_status": "Yes",
+    "other_references": [],
+    "owner": "T066",
+    "reconsider": false,
+    "title": "Opus 5.6 Ultra checks/model.py, final_tb.py, final_nf.py, count.py (Mesa gfx1012 ISA counter)"
+  },
+  {
+    "batch": "50B",
+    "coverage": "reviewed",
+    "groks": {
+      "G7": {
+        "row": 35,
+        "source": "neutrino-2 grok 7/EVALUATION.md",
+        "verdict": "BLOCKED"
+      },
+      "Repo": {
+        "row": 159,
+        "source": "agy-50b-eval/13-reconcile-grok7.md",
+        "verdict": "blocked"
+      }
+    },
+    "id": "N2-255",
+    "inventory_line": 281,
+    "original_status": "No",
+    "other_references": [],
+    "owner": "T066",
+    "reconsider": true,
+    "title": "Investigate V10.2 p5_2k draft acceptance drop (58.3% -> 43.8%, 25.93 -> 21.82 tok/s)"
+  },
+  {
+    "batch": "50B",
+    "coverage": "reviewed",
+    "groks": {
+      "G7": {
+        "row": 62,
+        "source": "neutrino-2 grok 7/EVALUATION.md",
+        "verdict": "ENABLES-IMPROVEMENT"
+      },
+      "Repo": {
+        "row": 29,
+        "source": "agy-50b-eval/14-coverage-after-09.md",
+        "verdict": "hold"
+      }
+    },
+    "id": "N2-256",
+    "inventory_line": 282,
+    "original_status": "No",
+    "other_references": [],
+    "owner": "T067",
+    "reconsider": true,
+    "title": "Kw=1 prefill KV batching / chunking"
+  },
+  {
+    "batch": null,
+    "coverage": "index only",
+    "groks": {},
+    "id": "N2-257",
+    "inventory_line": 283,
+    "original_status": "Yes",
+    "other_references": [],
+    "owner": "T067",
+    "reconsider": false,
+    "title": "dequant_q4_0_transpose split-nibble indexing fix (Spec 03)"
+  },
+  {
+    "batch": null,
+    "coverage": "index only",
+    "groks": {},
+    "id": "N2-258",
+    "inventory_line": 284,
+    "original_status": "Yes",
+    "other_references": [],
+    "owner": "T068",
+    "reconsider": false,
+    "title": "Route B ToshLLM rebase fixes (GGML_OP_COUNT 110->111, dmoe_mixed, dmoe_has_bank, inkling2_wave64)"
+  },
+  {
+    "batch": "50A",
+    "coverage": "reviewed",
+    "groks": {
+      "G2": {
+        "row": 40,
+        "source": "neutrino-2 grok 2/verdicts.json",
+        "verdict": "drop"
+      },
+      "G8": {
+        "row": 78,
+        "source": "neutrino-2 Grok 8/VERDICTS.md",
+        "verdict": "CLOSE"
+      }
+    },
+    "id": "N2-259",
+    "inventory_line": 285,
+    "original_status": "No",
+    "other_references": [],
+    "owner": "T068",
+    "reconsider": false,
+    "title": "Investigate Route B 16-19 graph reallocs & 60 MiB CPU compute buffer warn"
+  },
+  {
+    "batch": null,
+    "coverage": "index only",
+    "groks": {},
+    "id": "N2-260",
+    "inventory_line": 286,
+    "original_status": "Yes",
+    "other_references": [],
+    "owner": "T068",
+    "reconsider": false,
+    "title": "Route A/B Wave3b/3c op test matrix & 33-case FA permute_kv=true coverage"
+  },
+  {
+    "batch": "50B",
+    "coverage": "reviewed",
+    "groks": {
+      "G7": {
+        "row": 64,
+        "source": "neutrino-2 grok 7/EVALUATION.md",
+        "verdict": "IMPROVE"
+      },
+      "Repo": {
+        "row": 188,
+        "source": "agy-50b-eval/13-reconcile-grok7.md",
+        "verdict": "already-resolved offline identity bind; hold live client"
+      }
+    },
+    "id": "N2-261",
+    "inventory_line": 287,
+    "original_status": "No",
+    "other_references": [],
+    "owner": "T069",
+    "reconsider": true,
+    "title": "eval_kv_ab.py structural validators, code_03_topo_sort fix, lc_codebug_8k rename & --watchdog-summary strict gate"
+  },
+  {
+    "batch": null,
+    "coverage": "index only",
+    "groks": {},
+    "id": "N2-262",
+    "inventory_line": 288,
+    "original_status": "Partial",
+    "other_references": [],
+    "owner": "T070",
+    "reconsider": true,
+    "title": "Check v10-2-dev stale comment on ggml-vulkan.cpp:16906 vs :224 return 0"
+  }
+]

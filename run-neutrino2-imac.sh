@@ -191,7 +191,8 @@ Options:
   --kettle-coop-hb-ms <n>  Cooperative heartbeat ms via --kettle-coop-hb-ms (coop-boost: 50)
   --kettle-coop-enforce    Enable --kettle-coop-enforce (ON in coop-boost)
   --vk-max-nodes <int>     Route A only: export GGML_VK_MAX_NODES_PER_SUBMIT (default: 400)
-  --watchdog               Run tools/vram_watchdog.py in background and print summary on exit
+  --watchdog               Observe VRAM in the background and print a summary on exit.
+                           Exit status follows the child. Check vram_summary.json separately.
   --dry-run                Validate, run pre-flight VRAM check, print command, and exit 0
   --force, --force-unsafe  Bypass pre-flight VRAM / F16>4096 / mmap-disable refusals (prints WARNING)
   --isolated-test          Allow memory-setting passthrough in a disposable copy; estimator
@@ -787,6 +788,11 @@ while i < len(cmd_tokens):
             sys.stderr.write(f"ERROR: Final CMD flag {tok} is missing its required value.\n")
             sys.exit(1)
 
+    if flag in ("-fa", "--flash-attn"):
+        if val is not None and str(val).strip().lower() not in ("1", "on", "yes", "true"):
+            sys.exit(f"ERROR: Final CMD must keep Flash Attention enabled (got {flag}={val!r}).")
+        i += 1 if has_eq or val is None else 2
+        continue
     if flag in ("--no-mmap", "-no-mmap"):
         no_mmap = True if (not has_eq or str(val).lower() not in ("0", "false", "off")) else False
         mmap_token = tok if no_mmap else mmap_token
