@@ -1,0 +1,39 @@
+{
+  "batches": [
+    1,
+    15
+  ],
+  "comparisons": {
+    "aa_cases": 96,
+    "aa_words": 1880064,
+    "adapter_controls": 32,
+    "epsilon_controls": 60,
+    "fallback_cases": 6,
+    "fallback_words": 221184,
+    "invalid_flags": 160,
+    "pair_cases": 90,
+    "pair_words": 1658880
+  },
+  "down_epsilon": 1e-06,
+  "fallback_batch": 16,
+  "gate_epsilon": [
+    1e-06,
+    1e-05
+  ],
+  "loaded_paths_verified": true,
+  "result": "PASS",
+  "sha256": {
+    "controller_cpu.cpp": "dbbb60015d4111890fd8c09a8a8f9f2d5a0303a5ca8dabe8e31f5788e7b8604b",
+    "inkling2.cpp": "39aa23e83b404e96c614b65968796719d1a1bff26e5ca9589d0d827943401fb3",
+    "libggml-base.1.2.0.dylib": "e24fe55c72559e8266589359e5c374d8ecbb9135d8aca2913d253ad51de82186",
+    "libggml-cpu.1.2.0.dylib": "ba685d48a35b6d6d1e2950f9a7f59f4adb843dbc67e99b0f544f1d386ae8052c",
+    "ops.cpp": "44202088974026fedb597c05f21f6d7b80728469442c26ce1dbe7df31ff45a49",
+    "test_controller_cpu.py": "37cd2093fdadcdd43e07842f03caccd900764ee293fda75b7374d25d20f0f297"
+  },
+  "test": "N2-113",
+  "threads": [
+    1,
+    3,
+    8
+  ]
+}

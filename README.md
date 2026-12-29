@@ -1,4 +1,6 @@
-# neutrino-2-imac
+# Neutrino-2 iMac v12.0
+
+See the [v12.0 release notes](docs/RELEASE-v12.0.md) for the integrated runtime, opt-in kernels, [two-host Linux measurements](benchmarks/linux-vulkan/README.md) and verification limits. Run `./scripts/verify-offline.sh` before building. All full-model performance and display results below predate this version.
 
 Run [Fermion Neutrino-2](https://www.fermionresearch.com/research/neutrino-2/) (`inkling2_loop`) **fully on an Intel iMac's AMD Radeon Pro 5500 XT 8 GB (RDNA1 / `gfx1012`)** — with **zero VRAM→RAM weight/KV spillover**, the **DFlash speculative drafter enabled by default (`DRAFT=3`)**, and **smooth 60 Hz output on both the internal 5K (`5120×2880`) and an external 1080p (`1920×1080`) display**.
 
@@ -8,7 +10,7 @@ This repository is a fork of [`danslo/neutrino2-vulkan`](https://github.com/dans
 
 ---
 
-## Highlights (2020 27" iMac · Radeon Pro 5500 XT 8 GB · Dual 5K + 1080p)
+## Historical highlights (2020 27" iMac · Radeon Pro 5500 XT 8 GB · Dual 5K + 1080p)
 
 - **Speed — V10.1 (`16K` context, `q4_0/q4_0`, `DRAFT=3`, `ub=256`, `ub_d=64`, `--spec-type draft-dspark`, `GGML_VK_MAX_NODES_PER_SUBMIT=400`, 8-tok warmup; raw receipts in [`docs/receipts/v10-1-2026-12-27/`](docs/receipts/v10-1-2026-12-27/)):**
   - **Math / reasoning:** **`34.68 tok/s`** (`80.12%` draft acceptance, **`+17.6%`** vs V9 `29.48`, **`+42.8%`** vs V10 `24.29`, **`+48.5%`** vs Stage 2 `23.35`)
@@ -56,7 +58,7 @@ For full details on what is optimized for the 5500 XT, measured dead-ends to avo
 ```sh
 ./scripts/build-imac-vulkan.sh
 ```
-This clones `ggml-org/llama.cpp` at `v1.1.1` (`1579b0254`), applies [`patches/imac-rdna1-moltenvk.patch`](patches/imac-rdna1-moltenvk.patch), and builds `llama-server`, `llama-cli`, `llama-completion`, `llama-bench`, and `test-backend-ops` into `build/llama.cpp-vulkan/bin`.
+This fetches `ggml-org/llama.cpp` at `1579b0254`, applies the [pinned patch series](patches/imac/series.json), and builds `llama-server`, `llama-cli`, `llama-completion`, `llama-bench`, and `test-backend-ops` into `build/llama.cpp-vulkan/bin`.
 
 *(Upstream Linux/Nix patch series and converter remain intact in `patches/`, `flake.nix`, `justfile`, and `FORMAT.md`.)*
 

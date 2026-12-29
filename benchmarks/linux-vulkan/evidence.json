@@ -1,0 +1,86 @@
+{
+  "source_inputs": {
+    "compare.cpp": "a9ca521f645de20aaf422030fa809eae3382d927cdcf56f75a8896f21b168021",
+    "tb.inc": "fd3cd20623104e930c0f297bc68fc7b5b350ddf27513f2c005d1bee1fdaf0332",
+    "module-pins.inc": "ef6371632cdd7f4a841a033336fc1a41cfd6bdc66062bbfa2f7b6e91f27e5add",
+    "run.sh": "4a5234a14c00de698b790a862a4935f47464b998426da5d7ced9d94498e49e24",
+    "timed.inc": "6f1fc9e167bae22c6c9376df8901d1f35bf5669f70520385044e5d59703d70ce"
+  },
+  "runs": [
+    {
+      "cpu_model": "13th Gen Intel(R) Core(TM) i9-13900KF",
+      "compiler": "g++ (Ubuntu 15.3.0-4ubuntu1) 15.3.0",
+      "driver_sha256": "781c82d4eacce5b37863264117c70d84e0b1b5d1e4dcec0307b54b990ba97675",
+      "binary_sha256": "3bb73637b87a68b79935244278fe6a3e8711b710a21da88f6df5d15e5d3f8622",
+      "peak_cpu_c": 51.0,
+      "min_free_kib": 8675852,
+      "seconds": 15.996,
+      "name": "box-down-1",
+      "log_sha256": "41f52a338df2cbd8ce70e020e5d3cd14ef5b16a5f3fd588107eb63c1474871c1",
+      "cpu_id": 31,
+      "idle_before": 1.0,
+      "active_gpu_slots_at_start": 3,
+      "active_cpu_slots_at_start": 0
+    },
+    {
+      "cpu_model": "13th Gen Intel(R) Core(TM) i9-13900KF",
+      "compiler": "g++ (Ubuntu 15.3.0-4ubuntu1) 15.3.0",
+      "driver_sha256": "781c82d4eacce5b37863264117c70d84e0b1b5d1e4dcec0307b54b990ba97675",
+      "binary_sha256": "3bb73637b87a68b79935244278fe6a3e8711b710a21da88f6df5d15e5d3f8622",
+      "peak_cpu_c": 62.0,
+      "min_free_kib": 8580724,
+      "seconds": 20.498,
+      "name": "box-eight-1",
+      "log_sha256": "50c4a36ae02fce7d44253a56a4b7dd93dcea62468ac0672b1734db2f4bdb83af",
+      "cpu_id": 31,
+      "idle_before": 1.0,
+      "active_gpu_slots_at_start": 3,
+      "active_cpu_slots_at_start": 1
+    },
+    {
+      "cpu_model": "Intel(R) Core(TM) i9-10900 CPU @ 2.80GHz",
+      "compiler": "g++ (Ubuntu 15.3.0-4ubuntu1) 15.3.0",
+      "driver_sha256": "781c82d4eacce5b37863264117c70d84e0b1b5d1e4dcec0307b54b990ba97675",
+      "binary_sha256": "3bb73637b87a68b79935244278fe6a3e8711b710a21da88f6df5d15e5d3f8622",
+      "peak_cpu_c": 55.0,
+      "min_free_kib": 6318208,
+      "seconds": 10.869,
+      "name": "server-down-1",
+      "log_sha256": "86c496ab4d6f55b0ce3ece4a2de804284ad9be079b1b1a51cb167498c886175f",
+      "cpu_id": 19,
+      "idle_before": 1.0,
+      "active_gpu_slots_at_start": 1,
+      "active_cpu_slots_at_start": 0
+    },
+    {
+      "cpu_model": "Intel(R) Core(TM) i9-10900 CPU @ 2.80GHz",
+      "compiler": "g++ (Ubuntu 15.3.0-4ubuntu1) 15.3.0",
+      "driver_sha256": "781c82d4eacce5b37863264117c70d84e0b1b5d1e4dcec0307b54b990ba97675",
+      "binary_sha256": "3bb73637b87a68b79935244278fe6a3e8711b710a21da88f6df5d15e5d3f8622",
+      "peak_cpu_c": 55.0,
+      "min_free_kib": 6246208,
+      "seconds": 13.895,
+      "name": "server-eight-1",
+      "log_sha256": "2e5fa629e21a391640f8f251ee2e4d5d1e389a386a930c8f820809fca5a6436e",
+      "cpu_id": 19,
+      "idle_before": 1.0,
+      "active_gpu_slots_at_start": 2,
+      "active_cpu_slots_at_start": 0
+    },
+    {
+      "cpu_model": "Intel(R) Core(TM) i9-10900 CPU @ 2.80GHz",
+      "compiler": "g++ (Ubuntu 15.3.0-4ubuntu1) 15.3.0",
+      "driver_sha256": "781c82d4eacce5b37863264117c70d84e0b1b5d1e4dcec0307b54b990ba97675",
+      "binary_sha256": "3bb73637b87a68b79935244278fe6a3e8711b710a21da88f6df5d15e5d3f8622",
+      "peak_cpu_c": 59.0,
+      "min_free_kib": 6121976,
+      "seconds": 18.313,
+      "name": "server-gate-1",
+      "log_sha256": "ef8a70f4dbdca811945d94c0bc28dc844eae4cdf25c413586a45933e16b6271d",
+      "cpu_id": 19,
+      "idle_before": 1.0,
+      "active_gpu_slots_at_start": 1,
+      "active_cpu_slots_at_start": 0
+    }
+  ]
+}

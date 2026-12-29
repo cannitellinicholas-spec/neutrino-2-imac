@@ -1,0 +1,23 @@
+{
+  "version": "v12.0",
+  "base": "1579b02545274244eb159d204218d8dfab37baf0",
+  "tree": "d9cd9e4997dfa5733b4c57d827b2b9610ed61154",
+  "patches": [
+    {
+      "path": "patches/imac-rdna1-moltenvk.patch",
+      "sha256": "1762158d7ad3c0a5d2f9baeea3c8c94130d361405ede0855018e4bf644f1a148"
+    },
+    {
+      "path": "patches/imac/01-mid8.patch",
+      "sha256": "1b48249a7d11c01bbe199fc2010be6463de560929ddaaf6c78369367235505b9"
+    },
+    {
+      "path": "patches/imac/02-controller.patch",
+      "sha256": "c3bad0736eef2c988854da91d1aedc6c887cc4ca5ecf9c4692892ef2fed3eae4"
+    },
+    {
+      "path": "patches/imac/03-early-bias.patch",
+      "sha256": "4c3c8a4f1f9143d164fa1e572e142e50a0005902b38fdca26fcfa6ad839e811e"
+    }
+  ]
+}

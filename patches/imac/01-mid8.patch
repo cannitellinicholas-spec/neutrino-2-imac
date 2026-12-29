@@ -1,0 +1,62 @@
+--- a/ggml/src/ggml-vulkan/ggml-vulkan-types.h
++++ b/ggml/src/ggml-vulkan/ggml-vulkan-types.h
+@@ -1102,3 +1102,4 @@
+     vk_pipeline pipeline_mul_mat_id_tb_grouped;
++    vk_pipeline pipeline_mul_mat_id_tb_mid8 = nullptr;
+     vk_pipeline pipeline_mul_mat_id_tb_few[3]; // same sizes as pipeline_mul_mat_id_tb
+ 
+--- a/ggml/src/ggml-vulkan/ggml-vulkan.cpp
++++ b/ggml/src/ggml-vulkan/ggml-vulkan.cpp
+@@ -2148,3 +2148,6 @@
+ }
++
++// N2-055/056. Keep the count shader's map width and the multiply specialization together.
++static constexpr uint32_t ggml_vk_tb_mid8_width = 8;
+ 
+ void ggml_vk_load_shaders(vk_device& device, vk_pipeline requested) {
+@@ -4599,4 +4602,22 @@
+             // V10 grouped: BLOCK=4 (was 8) cuts wasted slots at n=31..32 by ~38%
+             ggml_vk_create_pipeline(device, device->pipeline_mul_mat_id_tb_grouped, "mul_mat_id_tb_grouped", tb_spv_len, tb_spv_data, "main", 8, sizeof(vk_op_mul_mat_id_tb_push_constants), {tb_rows, 1, 1}, {1, GGML_VK_TB_GROUP, 1, tb_rows, 4, tb_rows}, 1, true);
++
++            // The initial registration is immutable. A lazy compilation walk may run on another thread.
++            // This profile targets the ordinary count_experts module on the tested Wave32 MoltenVK path.
++            const char * mid8 = requested ? nullptr : getenv("GGML_VK_TB_MID8");
++            if (device->pipeline_mul_mat_id_tb_mid8 ||
++                (mid8 && strcmp(mid8, "1") == 0 &&
++                 device->driver_id == vk::DriverId::eMoltenvk && device->vendor_id == VK_VENDOR_ID_AMD &&
++                 device->properties.deviceID == 0x7340 && device->properties.driverVersion >= 0x000028a2u &&
++                 strcmp(device->properties.deviceName.data(), "AMD Radeon Pro 5500 XT") == 0 &&
++                 device->subgroup_size == 32 && device->subgroup_ballot && device->subgroup_shuffle &&
++                 !device->subgroup_arithmetic && device->properties.limits.maxComputeSharedMemorySize >= 12296 &&
++                 device->properties.limits.maxComputeWorkGroupInvocations >= 256 &&
++                 device->properties.limits.maxComputeWorkGroupSize[0] >= 256)) {
++                ggml_vk_create_pipeline(device, device->pipeline_mul_mat_id_tb_mid8,
++                    "mul_mat_id_tb_mid8", tb_spv_len, tb_spv_data, "main", 8,
++                    sizeof(vk_op_mul_mat_id_tb_push_constants), {tb_rows, 1, 1},
++                    {1, ggml_vk_tb_mid8_width, 1, tb_rows, 2, tb_rows}, 1, true);
++            }
+         }
+     }
+@@ -12734,8 +12755,20 @@
+     const bool     grouped    = n_tokens > 1;
+     const bool     few        = grouped && n_tokens <= GGML_VK_TB_GROUP_FEW;
+-    const uint32_t group_size = few ? GGML_VK_TB_GROUP_FEW : GGML_VK_TB_GROUP;
++    // Only the two measured 32-token expert layouts. The activation stride after rotation
++    // is fixed by n_b and n_cols. The active expert histogram is GPU data and can vary.
++    const bool mid8 = ctx->device->pipeline_mul_mat_id_tb_mid8 &&
++                      ctx->device->pipeline_mul_mat_id_tb_mid8->initialized &&
++                      ids->ne[1] == 32 && ids->ne[0] == 8 && index->ne[1] == 128 &&
++                      ids->nb[0] == sizeof(int32_t) && ids->nb[1] == 128*sizeof(int32_t) &&
++                      dst->ne[0] == 2304 && dst->nb[1] == 2304*sizeof(float) &&
++                      dst->nb[2] == 8*2304*sizeof(float) &&
++                      ((b->ne[0] == 1152 && b->ne[1] == 8) || (b->ne[0] == 2304 && b->ne[1] == 1));
++    const uint32_t group_size = mid8 ? ggml_vk_tb_mid8_width : few ? GGML_VK_TB_GROUP_FEW : GGML_VK_TB_GROUP;
+ 
+     const uint32_t size_idx = n_tiles == 1 ? 0 : n_tiles == 2 ? 1 : 2;
+-    vk_pipeline pipeline = few ? ctx->device->pipeline_mul_mat_id_tb_few[size_idx] : grouped ? ctx->device->pipeline_mul_mat_id_tb_grouped : ctx->device->pipeline_mul_mat_id_tb[size_idx];
++    vk_pipeline pipeline = mid8    ? ctx->device->pipeline_mul_mat_id_tb_mid8 :
++                           few     ? ctx->device->pipeline_mul_mat_id_tb_few[size_idx] :
++                           grouped ? ctx->device->pipeline_mul_mat_id_tb_grouped :
++                                     ctx->device->pipeline_mul_mat_id_tb[size_idx];
+     ggml_pipeline_request_descriptor_sets(ctx, pipeline, 1);
+ 

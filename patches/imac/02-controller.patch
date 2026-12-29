@@ -1,0 +1,415 @@
+--- a/ggml/src/ggml-cpu/ops.cpp
++++ b/ggml/src/ggml-cpu/ops.cpp
+@@ -12641,4 +12641,53 @@
+ }
+ 
++// CPU fallback for the rank-64 controller pair. Each worker owns complete
++// tokens, so the projection can stay private without a cross-worker barrier.
++static void ggml_compute_forward_inkling2_ctrl_pair(
++        const ggml_compute_params * params,
++        ggml_tensor * dst) {
++    constexpr int64_t n = 2304, rank = 64;
++    const int64_t nt = dst->ne[1];
++    const auto dense = [](const ggml_tensor * t, ggml_type type, int64_t cols, int64_t rows) {
++        return t && t->type == type && t->ne[0] == cols && t->ne[1] == rows &&
++               t->ne[2] == 1 && t->ne[3] == 1 && ggml_is_contiguous(t);
++    };
++    GGML_ASSERT(nt > 0 && nt < 16 && dense(dst, GGML_TYPE_F32, n, nt));
++    GGML_ASSERT(dense(dst->src[0], GGML_TYPE_F32, n, nt) && dense(dst->src[1], GGML_TYPE_F32, n, nt));
++    GGML_ASSERT(dense(dst->src[2], GGML_TYPE_Q8_0, 2*n, rank));
++    GGML_ASSERT(dense(dst->src[3], GGML_TYPE_Q8_0, rank, n) && dense(dst->src[4], GGML_TYPE_Q8_0, rank, n));
++    GGML_ASSERT(dense(dst->src[5], GGML_TYPE_F32, n, 1) && !dst->src[6]);
++
++    const int64_t begin = nt*params->ith/params->nth;
++    const int64_t end   = nt*(params->ith + 1)/params->nth;
++    if (begin == end) {
++        return;
++    }
++    auto slice = [&](const ggml_tensor * t) {
++        ggml_tensor view = *t;
++        view.data = (char *) t->data + begin*t->nb[1];
++        view.ne[1] = end - begin;
++        view.nb[2] = view.nb[3] = view.nb[1]*view.ne[1];
++        return view;
++    };
++    ggml_tensor x = slice(dst->src[0]), message = slice(dst->src[1]), gate = slice(dst);
++    std::vector<float> scratch(rank*(end - begin));
++    ggml_tensor a = gate;
++    a.data = scratch.data();
++    a.ne[0] = rank;
++    a.nb[1] = rank*sizeof(float);
++    a.nb[2] = a.nb[3] = a.nb[1]*a.ne[1];
++    a.src[0] = gate.src[0] = &x;
++    a.src[1] = gate.src[1] = &message;
++    a.src[3] = a.src[4] = a.src[5] = nullptr;
++    gate.src[2] = &a;
++    // f0 already holds the down epsilon. The gate reads its own epsilon at f0.
++    ggml_set_op_params_f32(&gate, GGML_INTERNAL_OP_PARAMS, ggml_get_op_params_f32(dst, GGML_INTERNAL_OP_PARAMS + 1));
++    ggml_compute_params local = *params;
++    local.ith = 0;
++    local.nth = 1;
++    ggml_compute_forward_inkling2_ctrl_down(&local, &a);
++    ggml_compute_forward_inkling2_ctrl_gate(&local, &gate);
++}
++
+ // inkling2: relative position bias minus a sink logit. src: table [n_rel, n_extent], r [n_rel, n_head, n_tokens],
+ // sink [n_head, n_tokens]. dst(i) = dot(table(i), r) - sink, and -sink for i = n_extent
+@@ -12723,4 +12772,5 @@
+     { "ggml_inkling2_ctrl_down", ggml_compute_forward_inkling2_ctrl_down },
+     { "ggml_inkling2_ctrl_gate", ggml_compute_forward_inkling2_ctrl_gate },
++    { "ggml_inkling2_ctrl_pair", ggml_compute_forward_inkling2_ctrl_pair },
+ };
+ 
+--- a/src/models/inkling2.cpp
++++ b/src/models/inkling2.cpp
+@@ -1,3 +1,4 @@
+ #include "models.h"
++#include <cstdlib>
+ #include "../llama-memory-hybrid-iswa.h"
+ 
+@@ -429,4 +430,19 @@
+ ggml_tensor * llama_model_inkling2::graph::control(ggml_tensor * cur, ggml_tensor * message, const loop_layer & loop, int ctrl, ggml_tensor * norm, int il) {
+     if (loop.ctrl_down[ctrl]->type == GGML_TYPE_Q8_0 && loop.ctrl_gain[ctrl]->type == GGML_TYPE_Q8_0 && loop.ctrl_forget[ctrl]->type == GGML_TYPE_Q8_0 && loras->empty()) {
++        const char * pair_opt = std::getenv("LLAMA_INKLING2_CTRL_PAIR");
++        const auto dense = [](const ggml_tensor * t, ggml_type type, int64_t cols, int64_t rows) {
++            return t && t->type == type && t->ne[0] == cols && t->ne[1] == rows &&
++                   t->ne[2] == 1 && t->ne[3] == 1 && ggml_is_contiguous(t);
++        };
++        if (pair_opt && pair_opt[0] == '1' && pair_opt[1] == 0 && n_embd == 2304 &&
++            n_tokens > 0 && n_tokens < 16 && dense(cur, GGML_TYPE_F32, 2304, n_tokens) &&
++            dense(message, GGML_TYPE_F32, 2304, n_tokens) && dense(norm, GGML_TYPE_F32, 2304, 1) &&
++            dense(loop.ctrl_down[ctrl], GGML_TYPE_Q8_0, 4608, 64) &&
++            dense(loop.ctrl_gain[ctrl], GGML_TYPE_Q8_0, 64, 2304) &&
++            dense(loop.ctrl_forget[ctrl], GGML_TYPE_Q8_0, 64, 2304)) {
++            return inkling2_op(ctx0, "ggml_inkling2_ctrl_pair",
++                    { cur, message, loop.ctrl_down[ctrl], loop.ctrl_gain[ctrl], loop.ctrl_forget[ctrl], norm },
++                    n_embd, n_tokens, 1, 1e-6f, GGML_TYPE_F32, hparams.f_norm_rms_eps);
++        }
+         ggml_tensor * a = inkling2_op(ctx0, "ggml_inkling2_ctrl_down", { cur, message, loop.ctrl_down[ctrl] }, loop.ctrl_down[ctrl]->ne[1], n_tokens, 1, 1e-6f);
+         return inkling2_op(ctx0, "ggml_inkling2_ctrl_gate", { cur, message, a, loop.ctrl_gain[ctrl], loop.ctrl_forget[ctrl], norm }, n_embd, n_tokens, 1, hparams.f_norm_rms_eps);
+--- a/ggml/src/ggml-vulkan/ggml-vulkan.cpp
++++ b/ggml/src/ggml-vulkan/ggml-vulkan.cpp
+@@ -2150,4 +2150,23 @@
+ // N2-055/056. Keep the count shader's map width and the multiply specialization together.
+ static constexpr uint32_t ggml_vk_tb_mid8_width = 8;
++
++// Cache the opt-in across initial registration and lazy compilation.
++static bool ggml_vk_ctrl_pair_available(const vk_device & device, uint32_t wg) {
++    static const bool enabled = [] {
++        const char * env = getenv("LLAMA_INKLING2_CTRL_PAIR");
++        return env && strcmp(env, "1") == 0;
++    }();
++    static_assert(sizeof(vk_op_inkling2_push_constants) == 24, "controller pair push ABI");
++    const auto & lim = device->properties.limits;
++    // 2048 projection float2s, 32 square float2s, 64 rank floats, and the gate reduction.
++    const uint32_t shared_bytes = (2*2048 + 2*32 + 64 + wg)*4;
++    // Only ordinary Vulkan buffers. UMA imports can have a different descriptor base.
++    return enabled && !device->uma && (wg == 256 || wg == 768) &&
++           lim.maxComputeWorkGroupInvocations >= wg && lim.maxComputeWorkGroupSize[0] >= wg &&
++           lim.maxComputeSharedMemorySize >= shared_bytes && lim.maxPushConstantsSize >= 24 &&
++           lim.maxPerStageDescriptorStorageBuffers >= 7 && lim.maxDescriptorSetStorageBuffers >= 7 &&
++           lim.maxPerStageResources >= 7 && lim.maxStorageBufferRange >= 313344 &&
++           lim.minStorageBufferOffsetAlignment != 0;
++}
+ 
+ void ggml_vk_load_shaders(vk_device& device, vk_pipeline requested) {
+@@ -4641,4 +4660,10 @@
+         // many invocations with little work each, so that they do not wait for memory one value at a time
+         const uint32_t gate_size = device->properties.limits.maxComputeWorkGroupInvocations >= 768 && device->properties.limits.maxComputeWorkGroupSize[0] >= 768 ? 768 : 256;
++        // The paired gate keeps the scalar reduction used by the original V10.1 path.
++        if (ggml_vk_ctrl_pair_available(device, gate_size)) {
++            ggml_vk_create_pipeline(device, device->pipeline_inkling2_ctrl_pair, "inkling2_ctrl_pair",
++                inkling2_ctrl_pair_len, inkling2_ctrl_pair_data, "main", 7, sizeof(vk_op_inkling2_push_constants),
++                {1, 1, 1}, {gate_size, 2304/gate_size}, 1, true);
++        }
+         ggml_vk_create_pipeline(device, device->pipeline_inkling2_ctrl_gate, "inkling2_ctrl_gate", inkling2_ctrl_gate_len, inkling2_ctrl_gate_data, "main", 7, sizeof(vk_op_inkling2_push_constants), {1, 1, 1}, {gate_size, 9*256/gate_size}, 1, true);
+     }
+@@ -12557,4 +12582,55 @@
+ }
+ 
++// supports_op may run before graph allocation. Do not dereference Vulkan buffer
++// contexts here. Check known aliases now and check the resolved bindings at dispatch.
++static bool ggml_vk_ctrl_pair_supported(const vk_device & device, const ggml_tensor * op) {
++    const auto & lim = device->properties.limits;
++    const int64_t nt = op->ne[1];
++    const float down_eps = ggml_get_op_params_f32(op, GGML_INTERNAL_OP_PARAMS);
++    const float gate_eps = ggml_get_op_params_f32(op, GGML_INTERNAL_OP_PARAMS + 1);
++    if (!device->pipeline_inkling2_ctrl_pair || nt < 1 || nt >= 16 || nt > lim.maxComputeWorkGroupCount[0] ||
++        op->view_src || op->view_offs || down_eps != 1e-6f || (gate_eps != 1e-6f && gate_eps != 1e-5f)) {
++        return false;
++    }
++    const auto valid = [&](const ggml_tensor * t, ggml_type type, int64_t cols, int64_t rows, size_t align) {
++        if (!t || t->type != type || t->ne[0] != cols || t->ne[1] != rows ||
++            t->ne[2] != 1 || t->ne[3] != 1 || !ggml_is_contiguous(t) ||
++            ggml_nbytes(t) > lim.maxStorageBufferRange) {
++            return false;
++        }
++        const ggml_tensor * base = t->view_src ? t->view_src : t;
++        const size_t offset = (base->data ? vk_tensor_offset(t) : 0) + t->view_offs;
++        return offset >= t->view_offs && offset % align == 0 &&
++               offset % lim.minStorageBufferOffsetAlignment == 0;
++    };
++    if (!valid(op, GGML_TYPE_F32, 2304, nt, 4) ||
++        !valid(op->src[0], GGML_TYPE_F32, 2304, nt, 16) ||
++        !valid(op->src[1], GGML_TYPE_F32, 2304, nt, 16) ||
++        !valid(op->src[2], GGML_TYPE_Q8_0, 4608, 64, 4) ||
++        !valid(op->src[3], GGML_TYPE_Q8_0, 64, 2304, 4) ||
++        !valid(op->src[4], GGML_TYPE_Q8_0, 64, 2304, 4) ||
++        !valid(op->src[5], GGML_TYPE_F32, 2304, 1, 4)) {
++        return false;
++    }
++    for (int i = 6; i < GGML_MAX_SRC; ++i) {
++        if (op->src[i]) {
++            return false;
++        }
++    }
++    for (int i = 0; i < 6; ++i) {
++        const ggml_tensor * src = op->src[i];
++        if (src == op || src->view_src == op) {
++            return false;
++        }
++        if (op->buffer && op->buffer == src->buffer && op->data && src->data) {
++            const uintptr_t a = (uintptr_t) op->data, b = (uintptr_t) src->data;
++            if (a <= b ? b - a < ggml_nbytes(op) : a - b < ggml_nbytes(src)) {
++                return false;
++            }
++        }
++    }
++    return true;
++}
++
+ // the internal ops of inkling2, see ggml-cpu/ops.cpp for what they compute
+ static bool ggml_vk_inkling2_op_supported(const vk_device & device, const ggml_tensor * op) {
+@@ -12562,4 +12638,7 @@
+     if (id == nullptr || strncmp(id, "ggml_inkling2_", 14) != 0) {
+         return false;
++    }
++    if (strcmp(id, "ggml_inkling2_ctrl_pair") == 0) {
++        return ggml_vk_ctrl_pair_supported(device, op);
+     }
+     if (strcmp(id, "ggml_inkling2_mix") == 0 && (op->ne[0] % 4 != 0 || op->ne[0] > 2304)) {
+@@ -12678,4 +12757,19 @@
+             ggml_vk_dispatch_pipeline(ctx, subctx, pipeline, { buf(data), buf(dst->src[1]), buf(dst->src[2]), buf(dst) }, pc, { n_tokens, n, 1 });
+         }
++    } else if (strcmp(id, "ggml_inkling2_ctrl_pair") == 0) {
++        GGML_ASSERT(ggml_vk_ctrl_pair_supported(ctx->device, dst));
++        const vk_op_inkling2_push_constants pc = { { n, n_tokens, 64, 0 }, { f0, f1 } };
++        const vk_subbuffer out = buf(dst);
++        GGML_ASSERT(out.offset <= out.buffer->size && out.size <= out.buffer->size - out.offset);
++        const auto input = [&](int i) {
++            const vk_subbuffer in = buf(dst->src[i]);
++            GGML_ASSERT(in.offset <= in.buffer->size && in.size <= in.buffer->size - in.offset);
++            GGML_ASSERT(in.buffer != out.buffer || in.offset + in.size <= out.offset || out.offset + out.size <= in.offset);
++            return in;
++        };
++        vk_pipeline pipeline = ctx->device->pipeline_inkling2_ctrl_pair;
++        ggml_pipeline_request_descriptor_sets(ctx, pipeline, 1);
++        ggml_vk_dispatch_pipeline(ctx, subctx, pipeline,
++            { input(0), input(1), input(2), input(3), input(4), input(5), out }, pc, { n_tokens, 1, 1 });
+     } else if (strcmp(id, "ggml_inkling2_ctrl_down") == 0) {
+         const vk_op_inkling2_push_constants pc = { { (uint32_t) dst->src[0]->ne[0], n_tokens, n, 0 }, { f0, 0.0f } };
+--- a/ggml/src/ggml-vulkan/ggml-vulkan-types.h
++++ b/ggml/src/ggml-vulkan/ggml-vulkan-types.h
+@@ -1100,4 +1100,5 @@
+     vk_pipeline pipeline_inkling2_ctrl_down[2]; // a few tokens, many tokens
+     vk_pipeline pipeline_inkling2_ctrl_gate;
++    vk_pipeline pipeline_inkling2_ctrl_pair;
+     vk_pipeline pipeline_mul_mat_id_tb_grouped;
+     vk_pipeline pipeline_mul_mat_id_tb_mid8 = nullptr;
+--- a/ggml/src/ggml-vulkan/vulkan-shaders/vulkan-shaders-gen.cpp
++++ b/ggml/src/ggml-vulkan/vulkan-shaders/vulkan-shaders-gen.cpp
+@@ -1286,4 +1286,5 @@
+     string_to_spv("inkling2_ctrl_down1", "inkling2_ctrl_down1.comp", {});
+     string_to_spv("inkling2_ctrl_gate", "inkling2_ctrl_gate.comp", {});
++    string_to_spv("inkling2_ctrl_pair", "inkling2_ctrl_pair.comp", {});
+     string_to_spv("inkling2_nf", "inkling2_nf.comp", {{"FORCE_UNIFORM", "1"}});
+     string_to_spv("inkling2_nf_eora", "inkling2_nf.comp", {{"EORA", "1"}, {"FORCE_UNIFORM", "1"}});
+--- /dev/null
++++ b/ggml/src/ggml-vulkan/vulkan-shaders/inkling2_ctrl_pair.comp
+@@ -0,0 +1,186 @@
++#version 450
++
++#extension GL_EXT_control_flow_attributes : require
++#extension GL_GOOGLE_include_directive : require
++
++#include "inkling2_q8.glsl"
++
++// ggml_inkling2_ctrl_pair: out = weight*rms_norm((1 - tanh(Forget*a))*x + tanh(Gain*a)*message), Gain and Forget in Q8_0
++// A workgroup takes a token. Explicitly unrolled block=0/1 & j=0..7 eliminates dynamic spvUnsafeArray<uint, 17> indexing.
++
++#define RED_GROUPS 32u
++
++layout(constant_id = 0) const uint WG_SIZE  = 256;
++layout(constant_id = 1) const uint PER_LANE = 9;   // values that an invocation computes, one after the other
++
++layout(local_size_x_id = 0, local_size_y = 1, local_size_z = 1) in;
++
++layout(binding = 0) restrict readonly buffer X       { vec4 pair_x[]; };
++layout(binding = 1) restrict readonly buffer Message { vec4 pair_m[]; };
++layout(binding = 2) restrict readonly buffer Down    { uint down_q8[]; };
++layout(binding = 3) restrict readonly buffer Gain    { uint  data_g[]; }; // [rank, n]
++layout(binding = 4) restrict readonly buffer Forget  { uint  data_f[]; };
++layout(binding = 5) restrict readonly buffer Weight  { float data_w[]; }; // [n]
++layout(binding = 6) restrict writeonly buffer Dst    { float data_d[]; };
++
++layout(push_constant) uniform PushConstants {
++    uint  n;
++    uint  n_tokens;
++    uint  rank;
++    uint  reserved;
++    float eps_down;
++    float eps;
++} p;
++
++shared float part[WG_SIZE];
++
++// Two 32-column banks in each vec2. An index is a row and one reduction lane.
++// Squares depend on the input only, so store them once from row zero.
++shared vec2 pair_sum[64*32];
++shared vec2 pair_sq[32];
++shared float pair_a[64];
++
++void project(uint id, uint token) {
++    const uint pairs = p.n/64;
++    for (uint idx = id; idx < 64*32; idx += WG_SIZE) {
++        const uint row = idx/32;
++        const uint lane = idx%32;
++        vec4 red = vec4(0.0);
++        for (uint b = lane; b < 96; b += 32) {
++            vec2 sum = vec2(0.0);
++            vec2 sq = vec2(0.0);
++            if (b < 2*pairs) {
++                const uint side   = b < pairs ? 0 : 1;
++                const uint off    = token*(p.n/4) + (b - side*pairs)*16;
++                const uint base_w = (2*row*pairs + b)*Q8_PAIR_WORDS;
++                const uint w0 = down_q8[base_w + 0],  w1 = down_q8[base_w + 1],  w2 = down_q8[base_w + 2],  w3 = down_q8[base_w + 3];
++                const uint w4 = down_q8[base_w + 4],  w5 = down_q8[base_w + 5],  w6 = down_q8[base_w + 6],  w7 = down_q8[base_w + 7];
++                const uint w8 = down_q8[base_w + 8];
++                const uint w9 = down_q8[base_w + 9],  w10 = down_q8[base_w + 10], w11 = down_q8[base_w + 11], w12 = down_q8[base_w + 12];
++                const uint w13 = down_q8[base_w + 13], w14 = down_q8[base_w + 14], w15 = down_q8[base_w + 15], w16 = down_q8[base_w + 16];
++
++                float s0 = 0.0, s1 = 0.0;
++                vec4 x;
++                #define CD1_STEP(J, QEXPR, ACC) \
++                    x = side == 0 ? pair_x[off + (J)] : pair_m[off + (J)]; \
++                    ACC += dot((QEXPR), x); sq[side] += dot(x, x);
++                CD1_STEP(0,  q8_unpack(w0, w1), s0); CD1_STEP(1,  q8_unpack(w1, w2), s0);
++                CD1_STEP(2,  q8_unpack(w2, w3), s0); CD1_STEP(3,  q8_unpack(w3, w4), s0);
++                CD1_STEP(4,  q8_unpack(w4, w5), s0); CD1_STEP(5,  q8_unpack(w5, w6), s0);
++                CD1_STEP(6,  q8_unpack(w6, w7), s0); CD1_STEP(7,  q8_unpack(w7, w8), s0);
++                CD1_STEP(8,  q8_unpack(w9),     s1); CD1_STEP(9,  q8_unpack(w10),    s1);
++                CD1_STEP(10, q8_unpack(w11),    s1); CD1_STEP(11, q8_unpack(w12),    s1);
++                CD1_STEP(12, q8_unpack(w13),    s1); CD1_STEP(13, q8_unpack(w14),    s1);
++                CD1_STEP(14, q8_unpack(w15),    s1); CD1_STEP(15, q8_unpack(w16),    s1);
++                #undef CD1_STEP
++                sum[side] += s0*unpackHalf2x16(w0).x + s1*unpackHalf2x16(w8).y;
++            }
++            red += vec4(sum, sq);
++        }
++        pair_sum[idx] = red.xy;
++        if (row == 0) pair_sq[lane] = red.zw;
++    }
++    barrier();
++    if (id < 64) {
++        vec4 t = vec4(0.0);
++        [[unroll]] for (uint i = 0; i < 32; ++i) {
++            t += vec4(pair_sum[32*id + i], pair_sq[i]);
++        }
++        const float a = t.x*inversesqrt(t.z/float(p.n) + p.eps_down)
++                      + t.y*inversesqrt(t.w/float(p.n) + p.eps_down);
++        pair_a[id] = a;
++    }
++    barrier();
++}
++vec4 load_rank(uint i) {
++    return vec4(pair_a[4*i], pair_a[4*i+1], pair_a[4*i+2], pair_a[4*i+3]);
++}
++#define LOAD_A(I) load_rank(I)
++
++void main() {
++    const uint id    = gl_LocalInvocationIndex;
++    const uint token = gl_WorkGroupID.x;
++    if (p.n != 2304 || p.rank != 64 || p.n_tokens == 0 || p.n_tokens >= 16 ||
++        token >= p.n_tokens || (WG_SIZE != 256 && WG_SIZE != 768) ||
++        WG_SIZE*PER_LANE != 2304 || gl_WorkGroupID.y != 0 || gl_WorkGroupID.z != 0) return;
++    project(id, token);
++    const uint off   = token*p.n;
++    const uint pairs = p.rank/64;
++
++    float y[PER_LANE];
++    float sq = 0.0;
++    [[unroll]] for (uint k = 0; k < PER_LANE; ++k) {
++        const uint i = id + WG_SIZE*k;
++        y[k] = 0.0;
++        if (i < p.n) {
++            float gain   = 0.0;
++            float forget = 0.0;
++            for (uint b = 0; b < pairs; ++b) {
++                const uint base_w = (i*pairs + b)*Q8_PAIR_WORDS;
++                const uint base_a = 0;
++                // Load 17 words directly into scalar variables — zero dynamic array indexing
++                const uint g0 = data_g[base_w + 0],  g1 = data_g[base_w + 1],  g2 = data_g[base_w + 2],  g3 = data_g[base_w + 3];
++                const uint g4 = data_g[base_w + 4],  g5 = data_g[base_w + 5],  g6 = data_g[base_w + 6],  g7 = data_g[base_w + 7];
++                const uint g8 = data_g[base_w + 8];
++                const uint g9 = data_g[base_w + 9],  g10 = data_g[base_w + 10], g11 = data_g[base_w + 11], g12 = data_g[base_w + 12];
++                const uint g13 = data_g[base_w + 13], g14 = data_g[base_w + 14], g15 = data_g[base_w + 15], g16 = data_g[base_w + 16];
++
++                const uint f0 = data_f[base_w + 0],  f1 = data_f[base_w + 1],  f2 = data_f[base_w + 2],  f3 = data_f[base_w + 3];
++                const uint f4 = data_f[base_w + 4],  f5 = data_f[base_w + 5],  f6 = data_f[base_w + 6],  f7 = data_f[base_w + 7];
++                const uint f8 = data_f[base_w + 8];
++                const uint f9 = data_f[base_w + 9],  f10 = data_f[base_w + 10], f11 = data_f[base_w + 11], f12 = data_f[base_w + 12];
++                const uint f13 = data_f[base_w + 13], f14 = data_f[base_w + 14], f15 = data_f[base_w + 15], f16 = data_f[base_w + 16];
++
++                float g = 0.0, f = 0.0;
++                vec4 a;
++                // block 0
++                a = LOAD_A(base_a + 0); g += dot(q8_unpack(g0, g1), a); f += dot(q8_unpack(f0, f1), a);
++                a = LOAD_A(base_a + 1); g += dot(q8_unpack(g1, g2), a); f += dot(q8_unpack(f1, f2), a);
++                a = LOAD_A(base_a + 2); g += dot(q8_unpack(g2, g3), a); f += dot(q8_unpack(f2, f3), a);
++                a = LOAD_A(base_a + 3); g += dot(q8_unpack(g3, g4), a); f += dot(q8_unpack(f3, f4), a);
++                a = LOAD_A(base_a + 4); g += dot(q8_unpack(g4, g5), a); f += dot(q8_unpack(f4, f5), a);
++                a = LOAD_A(base_a + 5); g += dot(q8_unpack(g5, g6), a); f += dot(q8_unpack(f5, f6), a);
++                a = LOAD_A(base_a + 6); g += dot(q8_unpack(g6, g7), a); f += dot(q8_unpack(f6, f7), a);
++                a = LOAD_A(base_a + 7); g += dot(q8_unpack(g7, g8), a); f += dot(q8_unpack(f7, f8), a);
++                gain   += g * unpackHalf2x16(g0).x;
++                forget += f * unpackHalf2x16(f0).x;
++                // block 1
++                g = 0.0; f = 0.0;
++                a = LOAD_A(base_a + 8);  g += dot(q8_unpack(g9),  a); f += dot(q8_unpack(f9),  a);
++                a = LOAD_A(base_a + 9);  g += dot(q8_unpack(g10), a); f += dot(q8_unpack(f10), a);
++                a = LOAD_A(base_a + 10); g += dot(q8_unpack(g11), a); f += dot(q8_unpack(f11), a);
++                a = LOAD_A(base_a + 11); g += dot(q8_unpack(g12), a); f += dot(q8_unpack(f12), a);
++                a = LOAD_A(base_a + 12); g += dot(q8_unpack(g13), a); f += dot(q8_unpack(f13), a);
++                a = LOAD_A(base_a + 13); g += dot(q8_unpack(g14), a); f += dot(q8_unpack(f14), a);
++                a = LOAD_A(base_a + 14); g += dot(q8_unpack(g15), a); f += dot(q8_unpack(f15), a);
++                a = LOAD_A(base_a + 15); g += dot(q8_unpack(g16), a); f += dot(q8_unpack(f16), a);
++                gain   += g * unpackHalf2x16(g8).y;
++                forget += f * unpackHalf2x16(f8).y;
++            }
++            // the tanh of some drivers overflows for large inputs
++            y[k] = (1.0 - tanh(clamp(forget, -20.0, 20.0)))*pair_x[(off + i)/4][i%4] + tanh(clamp(gain, -20.0, 20.0))*pair_m[(off + i)/4][i%4];
++            sq += y[k]*y[k];
++        }
++    }
++    part[id] = sq;
++    barrier();
++    if (id < RED_GROUPS) {
++        float s = 0.0;
++        for (uint j = id; j < WG_SIZE; j += RED_GROUPS) {
++            s += part[j];
++        }
++        part[id] = s;
++    }
++    barrier();
++    sq = 0.0;
++    [[unroll]] for (uint i = 0; i < RED_GROUPS; ++i) {
++        sq += part[i];
++    }
++    const float inv = inversesqrt(sq/float(p.n) + p.eps);
++    [[unroll]] for (uint k = 0; k < PER_LANE; ++k) {
++        const uint i = id + WG_SIZE*k;
++        if (i < p.n) {
++            data_d[off + i] = y[k]*inv*data_w[i];
++        }
++    }
++}

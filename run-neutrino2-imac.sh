@@ -109,6 +109,7 @@ VK_MAX_NODES="400"
 WATCHDOG=0
 FORCE=0
 DRY_RUN=0
+ISOLATED_TEST=0
 EXTRA_ARGS=()
 
 usage() {
@@ -192,14 +193,19 @@ Options:
   --vk-max-nodes <int>     Route A only: export GGML_VK_MAX_NODES_PER_SUBMIT (default: 400)
   --watchdog               Run tools/vram_watchdog.py in background and print summary on exit
   --dry-run                Validate, run pre-flight VRAM check, print command, and exit 0
-  --force, --force-unsafe  Bypass pre-flight VRAM / F16>4096 / --no-mmap refusals (prints WARNING)
+  --force, --force-unsafe  Bypass pre-flight VRAM / F16>4096 / mmap-disable refusals (prints WARNING)
+  --isolated-test          Allow memory-setting passthrough in a disposable copy; estimator
+                           then reads the final merged argv (never for production serve)
   -h, --help               Show this help and exit
 
 Mandatory runtime invariants:
   - Always passes -ot token_embd.weight=CPU -ngl 99 -fa on (-fa 1 for llama-bench)
   - Always passes -np 1 for llama-server (prevents +545.9 MiB 4-slot VRAM blowup)
-  - NEVER pass --no-mmap / --load-mode none with -ot token_embd.weight=CPU
-    (wires +467.05 MiB into AMD GART; refused unless --force is supplied)
+  - NEVER pass --no-mmap / --load-mode none / --mmap=0 / --mmap 0 with
+    -ot token_embd.weight=CPU (wires +467.05 MiB into AMD GART; refused unless --force)
+  - Final merged argv is assembled BEFORE the VRAM estimator; estimator inputs
+    must match last-wins flags that would execute. Changed KV/ubatch/ctx/-np
+    passthrough is refused unless --isolated-test is set.
   - Exports TOSH_FA_AMD=1 for Route B and GGML_VK_MAX_NODES_PER_SUBMIT for Route A
   - Prefers PYTHON_BIN="${PYTHON_BIN:-/usr/bin/python3}" (avoids wedged /usr/local/bin/python3)
   - Pre-flight plistlib ioreg check on AMDRadeonX6000_AMDNavi14GraphicsAccelerator
@@ -379,6 +385,7 @@ while [[ $# -gt 0 ]]; do
     --vk-max-nodes=*)     VK_MAX_NODES="${1#*=}"; shift ;;
     --watchdog)           WATCHDOG=1; shift ;;
     --dry-run)            DRY_RUN=1; shift ;;
+    --isolated-test)      ISOLATED_TEST=1; shift ;;
     --force|--force-unsafe) FORCE=1; shift ;;
     -h|--help)            usage; exit 0 ;;
     --)                   shift; if [[ $# -gt 0 ]]; then EXTRA_ARGS=("$@"); fi; break ;;
@@ -476,27 +483,8 @@ if [[ -n "$KETTLE_COOP_SHM" ]] && (( ${#KETTLE_COOP_SHM} > 31 )); then
   die "--kettle-coop-shm '$KETTLE_COOP_SHM' exceeds macOS XNU PSHMNAMLEN (31 chars)"
 fi
 
-# Safety guard: NEVER allow --no-mmap / --load-mode none with -ot token_embd.weight=CPU
-# (wires +467.05 MiB into AMD GART on macOS instead of CPU_Mapped RAM).
-if (( ${#EXTRA_ARGS[@]} > 0 )); then
-  PREV_ARG=""
-  for arg in "${EXTRA_ARGS[@]}"; do
-    if [[ "$arg" == "--no-mmap" || "$arg" == "--load-mode=none" ]] || \
-       [[ "$PREV_ARG" == "--load-mode" && "$arg" == "none" ]]; then
-      if (( FORCE == 1 )); then
-        warn "FORCED: '$arg' with -ot token_embd.weight=CPU wires +467.05 MiB into AMD GART!"
-      else
-        die "refusing '$arg' with -ot token_embd.weight=CPU: disables mmap demotion and wires +467.05 MiB into AMD GART (use --force to override)"
-      fi
-    fi
-    if [[ "$PREV_ARG" == "-np" || "$PREV_ARG" == "--parallel" ]]; then
-      if is_uint "$arg" && (( arg > 1 )); then
-        warn "extra arg '-np $arg' overrides mandatory -np 1 and may trigger +545.9 MiB VRAM blowup!"
-      fi
-    fi
-    PREV_ARG="$arg"
-  done
-fi
+# mmap / -np / KV / ubatch / ctx passthrough is validated AFTER final CMD assembly
+# so aliases such as --mmap=0 and last-wins reordering cannot bypass the estimator.
 
 KV_NORM="$(normalize_kv_pair "$KV" "--kv")"
 CTK="${KV_NORM%%/*}"
@@ -587,35 +575,425 @@ if [[ "$MODE" != "check-vram" ]]; then
   fi
 fi
 
-# Byte-exact pre-flight ioreg VRAM check (pure stdlib plistlib)
+# Assemble the argv that would execute BEFORE the estimator (N2-242).
+# EXTRA_ARGS are merged here so last-wins aliases are visible to preflight.
+CMD_BIN="${BIN_PATH:-$BIN_DIR/llama-server}"
+CMD=("$CMD_BIN")
+if [[ "$MODE" == "bench" ]]; then
+  CMD+=(
+    -m "$MODEL"
+    -ot "token_embd.weight=CPU"
+    -ngl 99
+    -fa 1
+    -ctk "$CTK"
+    -ctv "$CTV"
+    -b "$BATCH"
+    -ub "$UB"
+    -t "$THREADS"
+    -p 512
+    -n 128
+  )
+else
+  CMD+=(
+    -m "$MODEL"
+    -ot "token_embd.weight=CPU"
+    -ngl 99
+    -fa on
+    -ctk "$CTK"
+    -ctv "$CTV"
+    -c "$CTX"
+    -b "$BATCH"
+    -ub "$UB"
+    -t "$THREADS"
+  )
+  if [[ -n "$THREADS_BATCH" ]]; then CMD+=(-tb "$THREADS_BATCH"); fi
+  if [[ -n "$POLL" ]]; then CMD+=(--poll "$POLL"); fi
+  if [[ -n "$POLL_BATCH" ]]; then CMD+=(--poll-batch "$POLL_BATCH"); fi
+  if (( MLOCK == 1 )); then CMD+=(--mlock); fi
+  if (( BACKEND_SAMPLING == 1 )); then CMD+=(--backend-sampling); fi
+  if [[ "$MODE" == "serve" || "$MODE" == "check-vram" ]]; then
+    # MANDATORY -np 1: prevents llama-server defaulting to 4 slots (+545.9 MiB VRAM blowup).
+    CMD+=(-np 1 --host "$HOST" --port "$PORT")
+    if [[ -n "$ALIAS" ]]; then CMD+=(--alias "$ALIAS"); fi
+    if [[ -n "$THREADS_HTTP" ]]; then CMD+=(--threads-http "$THREADS_HTTP"); fi
+    if [[ -n "$CTX_CHECKPOINTS" ]]; then CMD+=(--ctx-checkpoints "$CTX_CHECKPOINTS"); fi
+    if [[ -n "$CACHE_RAM" ]]; then CMD+=(--cache-ram "$CACHE_RAM"); fi
+    if [[ -n "$KETTLE_COOP_SHM" ]]; then CMD+=(--kettle-coop-shm "$KETTLE_COOP_SHM"); fi
+    if [[ -n "$KETTLE_COOP_HB_MS" ]]; then CMD+=(--kettle-coop-hb-ms "$KETTLE_COOP_HB_MS"); fi
+    if (( KETTLE_COOP_ENFORCE == 1 )); then CMD+=(--kettle-coop-enforce); fi
+  fi
+  if (( USE_DRAFT == 1 )); then
+    CMD+=(
+      -md "$DRAFT_MODEL"
+      -ngld 99
+      --spec-type "$SPEC_TYPE"
+      --spec-draft-n-ubatch "$DRAFT_UB"
+      --spec-draft-n-max "$DRAFT_N"
+      --spec-draft-p-min 0
+      -ctkd "$CTKD"
+      -ctvd "$CTVD"
+    )
+    if (( OTD_DRAFT_EMBD == 1 )); then CMD+=(-otd "draft_embd.weight=CPU"); fi
+    if [[ -n "$DRAFT_POLL" ]]; then CMD+=(--spec-draft-poll "$DRAFT_POLL"); fi
+    if [[ -n "$DRAFT_POLL_BATCH" ]]; then CMD+=(--spec-draft-poll-batch "$DRAFT_POLL_BATCH"); fi
+    if (( SPEC_RS_SEQ > 0 )); then CMD+=(--spec-rs-seq "$SPEC_RS_SEQ"); fi
+  fi
+fi
+
+if (( ${#EXTRA_ARGS[@]} > 0 )); then
+  # Do not allow passthrough to silently replace the model or the memory
+  # plan. Use the launcher options for these values. llama.cpp also accepts
+  # --long_names and --flag=value. Do not rely on argv ordering.
+  for arg in "${EXTRA_ARGS[@]}"; do
+    key="${arg%%=*}"
+    case "$key" in --*) key="${key//_/-}" ;; esac
+    case "$key" in
+      -ctxcp|--ctx-checkpoints|--swa-checkpoints|-cram|--cache-ram|\
+      -m|--model|-md|--model-draft|--spec-draft-model|-ngl|--gpu-layers|--n-gpu-layers|\
+      -ngld|--spec-draft-ngl|--gpu-layers-draft|--n-gpu-layers-draft|\
+      -ot|--override-tensor|-otd|--override-tensor-draft|--spec-draft-override-tensor|\
+      --device|-dev|--device-draft|--spec-draft-device|--no-kv-offload|-nkvo|\
+      --no-op-offload|--no-host|--fit|-fit|--fit-target|-fitt|--fit-ctx|-fitc)
+        die "Use launcher options for model and memory settings. Refused passthrough $key" ;;
+    esac
+  done
+  CMD+=("${EXTRA_ARGS[@]}")
+fi
+
+# Byte-exact pre-flight ioreg VRAM check (pure stdlib plistlib).
+# Estimator reads last-wins flags from the final merged CMD, not pre-passthrough vars.
 if ! "$PYTHON" - \
   "$ROUTE_RESOLVED" "$CTX" "$BATCH" "$UB" "$CTK" "$CTV" \
   "$USE_DRAFT" "$DRAFT_N" "$DRAFT_UB" "$SPEC_TYPE" "$CTKD" "$CTVD" \
   "$OTD_DRAFT_EMBD" "$DFLASH_DEV" "$DRAFT_SWA_GLOBAL" "$SPEC_RS_SEQ" \
-  "$PATCHED_COMPUTE" "$FORCE" "$MODE" "$PROFILE" <<'PY'
+  "$PATCHED_COMPUTE" "$FORCE" "$MODE" "$PROFILE" "$ISOLATED_TEST" -- "${CMD[@]}" <<'PY'
+import json
+import os
 import plistlib
+import shlex
 import subprocess
 import sys
+
+sep_idx = sys.argv.index("--")
+fixed_args = sys.argv[1:sep_idx]
+final_cmd = sys.argv[sep_idx + 1:]
 
 (
     route, ctx_s, batch_s, ub_s, ctk, ctv,
     use_draft_s, draft_n_s, draft_ub_s, spec_type, ctkd, ctvd,
     otd_draft_embd_s, dflash_dev_s, dft_swa_global_s, spec_rs_seq_s,
-    patched_compute_s, force_s, mode, profile,
-) = sys.argv[1:]
+    patched_compute_s, force_s, mode, profile, isolated_s,
+) = fixed_args
 
-ctx = int(ctx_s)
-batch = int(batch_s)
-ub = int(ub_s)
+intended_ctx = int(ctx_s)
+intended_batch = int(batch_s)
+intended_ub = int(ub_s)
+ctx = intended_ctx
+batch = intended_batch
+ub = intended_ub
 use_draft = int(use_draft_s) == 1
 draft_n = int(draft_n_s)
 draft_ub = int(draft_ub_s)
+intended_draft_n = draft_n
+intended_draft_ub = draft_ub
+intended_spec_type = spec_type
+intended_ctk = ctk
+intended_ctv = ctv
+intended_ctkd = ctkd
+intended_ctvd = ctvd
 otd_draft_embd = int(otd_draft_embd_s) == 1
+intended_otd = otd_draft_embd
 dflash_dev = int(dflash_dev_s) == 1
 dft_swa_global = int(dft_swa_global_s)
 spec_rs_seq = int(spec_rs_seq_s)
+intended_spec_rs_seq = spec_rs_seq
 patched_compute = int(patched_compute_s) == 1
 force = int(force_s) == 1
+isolated_test = int(isolated_s) == 1
+
+# Re-parse final merged CMD with last-wins semantics (closes N2-242 EXTRA_ARGS bypass).
+VALUE_FLAGS = {
+    "-c", "--ctx-size",
+    "-b", "--batch-size",
+    "-ub", "--ubatch-size",
+    "-ctk", "--cache-type-k",
+    "-ctv", "--cache-type-v",
+    "-ctkd", "--cache-type-k-draft",
+    "-ctvd", "--cache-type-v-draft",
+    "-np", "--parallel",
+    "-ngl", "--n-gpu-layers", "--gpu-layers",
+    "-fa", "--flash-attn",
+    "-ot", "--override-tensor",
+    "-otd", "--override-tensor-draft",
+    "--load-mode",
+    "--mmap",
+    "-md", "--model-draft",
+    "--spec-type",
+    "--spec-draft-n-max", "--draft-max", "--draft",
+    "--spec-draft-n-ubatch",
+    "--spec-rs-seq",
+}
+ALIAS_GROUPS = {
+    "ctx": ("-c", "--ctx-size"),
+    "batch": ("-b", "--batch-size"),
+    "ub": ("-ub", "--ubatch-size"),
+    "ctk": ("-ctk", "--cache-type-k"),
+    "ctv": ("-ctv", "--cache-type-v"),
+    "ctkd": ("-ctkd", "--cache-type-k-draft"),
+    "ctvd": ("-ctvd", "--cache-type-v-draft"),
+    "np": ("-np", "--parallel"),
+    "mmap": ("--mmap",),
+    "load_mode": ("--load-mode",),
+    "draft_n": ("--spec-draft-n-max", "--draft-max", "--draft"),
+    "draft_ub": ("--spec-draft-n-ubatch",),
+    "spec_type": ("--spec-type",),
+    "spec_rs_seq": ("--spec-rs-seq",),
+}
+
+def _norm_flag(tok):
+    if tok.startswith("--"):
+        key, sep, value = tok.partition("=")
+        tok = key.replace("_", "-") + sep + value
+    if "=" in tok and tok.startswith("-"):
+        return tok.split("=", 1)[0].lower(), tok.split("=", 1)[1], True
+    return tok.lower(), None, False
+
+def _parse_int(flag_name, raw_v, min_v):
+    try:
+        v = int(str(raw_v).strip())
+    except (TypeError, ValueError):
+        sys.stderr.write(f"ERROR: Final CMD flag {flag_name}={raw_v!r} is not a valid integer.\n")
+        sys.exit(1)
+    if v < min_v:
+        sys.stderr.write(f"ERROR: Final CMD flag {flag_name}={v} must be >= {min_v}.\n")
+        sys.exit(1)
+    return v
+
+seen = {k: [] for k in ALIAS_GROUPS}
+np_val = 1
+no_mmap = False
+mmap_token = None
+cmd_tokens = final_cmd[1:] if len(final_cmd) > 1 else []
+i = 0
+while i < len(cmd_tokens):
+    tok = cmd_tokens[i]
+    flag, eq_val, has_eq = _norm_flag(tok)
+    val = eq_val
+    takes_value = flag in VALUE_FLAGS
+    if takes_value and not has_eq:
+        if i + 1 < len(cmd_tokens) and not str(cmd_tokens[i + 1]).startswith("-"):
+            val = cmd_tokens[i + 1]
+        elif flag not in ("-fa", "--flash-attn"):
+            sys.stderr.write(f"ERROR: Final CMD flag {tok} is missing its required value.\n")
+            sys.exit(1)
+
+    if flag in ("--no-mmap", "-no-mmap"):
+        no_mmap = True if (not has_eq or str(val).lower() not in ("0", "false", "off")) else False
+        mmap_token = tok if no_mmap else mmap_token
+        i += 1
+        continue
+    if flag == "--mmap":
+        seen["mmap"].append(val if val is not None else "1")
+        if val is None:
+            no_mmap = False
+            i += 1
+            continue
+        if str(val).strip().lower() in ("0", "false", "off", "no"):
+            no_mmap = True
+            mmap_token = tok if has_eq else f"--mmap {val}"
+        elif str(val).strip().lower() in ("1", "true", "on", "yes"):
+            no_mmap = False
+        i += 1 if has_eq else 2
+        continue
+    if flag == "--load-mode" and val is not None:
+        seen["load_mode"].append(str(val).strip().lower())
+        if str(val).strip().lower() == "none":
+            no_mmap = True
+            mmap_token = tok if has_eq else f"--load-mode {val}"
+        i += 1 if has_eq else 2
+        continue
+    if flag in ("-c", "--ctx-size") and val is not None:
+        ctx = _parse_int(flag, val, 1)
+        seen["ctx"].append(str(ctx))
+        i += 1 if has_eq else 2
+        continue
+    if flag in ("-b", "--batch-size") and val is not None:
+        batch = _parse_int(flag, val, 1)
+        seen["batch"].append(str(batch))
+        i += 1 if has_eq else 2
+        continue
+    if flag in ("-ub", "--ubatch-size") and val is not None:
+        ub = _parse_int(flag, val, 1)
+        seen["ub"].append(str(ub))
+        i += 1 if has_eq else 2
+        continue
+    if flag in ("-ctk", "--cache-type-k") and val is not None:
+        ctk = str(val).strip().lower()
+        seen["ctk"].append(ctk)
+        i += 1 if has_eq else 2
+        continue
+    if flag in ("-ctv", "--cache-type-v") and val is not None:
+        ctv = str(val).strip().lower()
+        seen["ctv"].append(ctv)
+        i += 1 if has_eq else 2
+        continue
+    if flag in ("-ctkd", "--cache-type-k-draft") and val is not None:
+        ctkd = str(val).strip().lower()
+        seen["ctkd"].append(ctkd)
+        i += 1 if has_eq else 2
+        continue
+    if flag in ("-ctvd", "--cache-type-v-draft") and val is not None:
+        ctvd = str(val).strip().lower()
+        seen["ctvd"].append(ctvd)
+        i += 1 if has_eq else 2
+        continue
+    if flag in ("-np", "--parallel") and val is not None:
+        np_val = _parse_int(flag, val, 1)
+        seen["np"].append(str(np_val))
+        i += 1 if has_eq else 2
+        continue
+    if flag == "--spec-type" and val is not None:
+        spec_type = str(val).strip()
+        seen["spec_type"].append(spec_type)
+        i += 1 if has_eq else 2
+        continue
+    if flag in ("--spec-draft-n-max", "--draft-max", "--draft") and val is not None:
+        draft_n = _parse_int(flag, val, 0)
+        seen["draft_n"].append(str(draft_n))
+        i += 1 if has_eq else 2
+        continue
+    if flag == "--spec-draft-n-ubatch" and val is not None:
+        draft_ub = _parse_int(flag, val, 1)
+        seen["draft_ub"].append(str(draft_ub))
+        i += 1 if has_eq else 2
+        continue
+    if flag == "--spec-rs-seq" and val is not None:
+        spec_rs_seq = _parse_int(flag, val, 0)
+        seen["spec_rs_seq"].append(str(spec_rs_seq))
+        i += 1 if has_eq else 2
+        continue
+    if flag in ("-otd", "--override-tensor-draft") and val is not None:
+        raw_otd = str(val)
+        if "draft_embd.weight=CPU" in raw_otd.replace(" ", ""):
+            otd_draft_embd = True
+        elif "draft_embd.weight=" in raw_otd.replace(" ", ""):
+            otd_draft_embd = False
+        i += 1 if has_eq else 2
+        continue
+    if takes_value and val is not None and flag not in ("-fa", "--flash-attn"):
+        i += 1 if has_eq else 2
+        continue
+    i += 1
+
+ambiguous = []
+for key, values in seen.items():
+    uniq = []
+    for v in values:
+        if v not in uniq:
+            uniq.append(v)
+    if len(uniq) > 1:
+        ambiguous.append(f"{key} aliases disagree: {uniq}")
+
+changed = []
+if ctx != intended_ctx:
+    changed.append(f"ctx {intended_ctx}->{ctx}")
+if batch != intended_batch:
+    changed.append(f"batch {intended_batch}->{batch}")
+if ub != intended_ub:
+    changed.append(f"ubatch {intended_ub}->{ub}")
+if ctk != intended_ctk:
+    changed.append(f"ctk {intended_ctk}->{ctk}")
+if ctv != intended_ctv:
+    changed.append(f"ctv {intended_ctv}->{ctv}")
+if use_draft and ctkd != intended_ctkd:
+    changed.append(f"ctkd {intended_ctkd}->{ctkd}")
+if use_draft and ctvd != intended_ctvd:
+    changed.append(f"ctvd {intended_ctvd}->{ctvd}")
+if draft_n != intended_draft_n:
+    changed.append(f"draft-n {intended_draft_n}->{draft_n}")
+if use_draft and draft_ub != intended_draft_ub:
+    changed.append(f"draft-ub {intended_draft_ub}->{draft_ub}")
+if spec_type != intended_spec_type:
+    changed.append(f"spec-type {intended_spec_type}->{spec_type}")
+if spec_rs_seq != intended_spec_rs_seq:
+    changed.append(f"spec-rs-seq {intended_spec_rs_seq}->{spec_rs_seq}")
+if otd_draft_embd != intended_otd:
+    changed.append(f"otd-draft-embd {int(intended_otd)}->{int(otd_draft_embd)}")
+
+use_draft = use_draft and (draft_n > 0) and (mode in ("serve", "cli", "check-vram"))
+
+preflight_refusals = []
+if ambiguous:
+    msg = "ambiguous final argv memory settings: " + "; ".join(ambiguous)
+    if isolated_test:
+        sys.stderr.write(f"WARNING: ISOLATED-TEST: {msg}; using last-wins values\n")
+    else:
+        preflight_refusals.append(msg)
+if no_mmap:
+    msg = (
+        f"refusing '{mmap_token or '--no-mmap'}' with -ot token_embd.weight=CPU: "
+        "disables mmap demotion and wires +467.05 MiB into AMD GART"
+    )
+    if force or isolated_test:
+        sys.stderr.write(f"WARNING: FORCED/ISOLATED: {msg}\n")
+    else:
+        preflight_refusals.append(msg + " (use --force to override)")
+if mode in ("serve", "check-vram") and np_val != 1:
+    msg = (
+        f"refusing final -np {np_val}: overrides mandatory -np 1 and may trigger "
+        "+545.9 MiB VRAM blowup"
+    )
+    if isolated_test:
+        sys.stderr.write(f"WARNING: ISOLATED-TEST: {msg}\n")
+    else:
+        preflight_refusals.append(msg + " (use --isolated-test only in a disposable copy)")
+if changed:
+    msg = "refusing passthrough that changes memory settings after estimation: " + ", ".join(changed)
+    if isolated_test:
+        sys.stderr.write(f"WARNING: ISOLATED-TEST: {msg}; estimator will re-read final argv\n")
+    else:
+        preflight_refusals.append(msg + " (use --isolated-test only in a disposable copy)")
+
+if preflight_refusals:
+    for r in preflight_refusals:
+        sys.stderr.write(f"ERROR: {r}\n")
+    sys.exit(1)
+
+# Estimator inputs MUST match the last-wins flags that would execute.
+if not isolated_test:
+    mismatches = []
+    if ctx != intended_ctx or batch != intended_batch or ub != intended_ub:
+        mismatches.append("ctx/batch/ub")
+    if ctk != intended_ctk or ctv != intended_ctv:
+        mismatches.append("kv")
+    if mismatches:
+        sys.stderr.write(
+            "ERROR: estimator inputs do not match final argv (" + ", ".join(mismatches) + ")\n"
+        )
+        sys.exit(1)
+
+receipt_path = os.environ.get("NEUTRINO2_ESTIMATOR_RECEIPT", "").strip()
+if receipt_path:
+    receipt = {
+        "ctx": ctx,
+        "batch": batch,
+        "ub": ub,
+        "ctk": ctk,
+        "ctv": ctv,
+        "ctkd": ctkd,
+        "ctvd": ctvd,
+        "np": np_val,
+        "draft_n": draft_n,
+        "draft_ub": draft_ub,
+        "spec_type": spec_type,
+        "no_mmap": no_mmap,
+        "use_draft": use_draft,
+        "isolated_test": isolated_test,
+        "final_cmd": final_cmd,
+    }
+    with open(receipt_path, "w", encoding="utf-8") as fh:
+        json.dump(receipt, fh, indent=2)
+        fh.write("\n")
 
 ACCEL_CLASS = "AMDRadeonX6000_AMDNavi14GraphicsAccelerator"
 REQUIRED_KEYS = (
@@ -630,9 +1008,11 @@ REQUIRED_KEYS = (
 BPE = {"f16": 2.0, "q8_0": 34.0 / 32.0, "q4_0": 18.0 / 32.0}
 MIB = 1024.0 * 1024.0
 
+ioreg_override = os.environ.get("NEUTRINO2_IOREG_CMD", "").strip()
+ioreg_cmd = shlex.split(ioreg_override) if ioreg_override else ["ioreg", "-r", "-d", "1", "-c", ACCEL_CLASS, "-a"]
 try:
     raw = subprocess.check_output(
-        ["ioreg", "-r", "-d", "1", "-c", ACCEL_CLASS, "-a"],
+        ioreg_cmd,
         stderr=subprocess.DEVNULL,
     )
 except (OSError, subprocess.CalledProcessError) as exc:
@@ -854,72 +1234,7 @@ else
   export TOSH_DFLASH_ACC_MIN=0
 fi
 
-# Build command
-CMD=("$BIN_PATH")
-if [[ "$MODE" == "bench" ]]; then
-  CMD+=(
-    -m "$MODEL"
-    -ot "token_embd.weight=CPU"
-    -ngl 99
-    -fa 1
-    -ctk "$CTK"
-    -ctv "$CTV"
-    -b "$BATCH"
-    -ub "$UB"
-    -t "$THREADS"
-    -p 512
-    -n 128
-  )
-else
-  CMD+=(
-    -m "$MODEL"
-    -ot "token_embd.weight=CPU"
-    -ngl 99
-    -fa on
-    -ctk "$CTK"
-    -ctv "$CTV"
-    -c "$CTX"
-    -b "$BATCH"
-    -ub "$UB"
-    -t "$THREADS"
-  )
-  if [[ -n "$THREADS_BATCH" ]]; then CMD+=(-tb "$THREADS_BATCH"); fi
-  if [[ -n "$POLL" ]]; then CMD+=(--poll "$POLL"); fi
-  if [[ -n "$POLL_BATCH" ]]; then CMD+=(--poll-batch "$POLL_BATCH"); fi
-  if (( MLOCK == 1 )); then CMD+=(--mlock); fi
-  if (( BACKEND_SAMPLING == 1 )); then CMD+=(--backend-sampling); fi
-  if [[ "$MODE" == "serve" ]]; then
-    # MANDATORY -np 1: prevents llama-server defaulting to 4 slots (+545.9 MiB VRAM blowup).
-    CMD+=(-np 1 --host "$HOST" --port "$PORT")
-    if [[ -n "$ALIAS" ]]; then CMD+=(--alias "$ALIAS"); fi
-    if [[ -n "$THREADS_HTTP" ]]; then CMD+=(--threads-http "$THREADS_HTTP"); fi
-    if [[ -n "$CTX_CHECKPOINTS" ]]; then CMD+=(--ctx-checkpoints "$CTX_CHECKPOINTS"); fi
-    if [[ -n "$CACHE_RAM" ]]; then CMD+=(--cache-ram "$CACHE_RAM"); fi
-    if [[ -n "$KETTLE_COOP_SHM" ]]; then CMD+=(--kettle-coop-shm "$KETTLE_COOP_SHM"); fi
-    if [[ -n "$KETTLE_COOP_HB_MS" ]]; then CMD+=(--kettle-coop-hb-ms "$KETTLE_COOP_HB_MS"); fi
-    if (( KETTLE_COOP_ENFORCE == 1 )); then CMD+=(--kettle-coop-enforce); fi
-  fi
-  if (( USE_DRAFT == 1 )); then
-    CMD+=(
-      -md "$DRAFT_MODEL"
-      -ngld 99
-      --spec-type "$SPEC_TYPE"
-      --spec-draft-n-ubatch "$DRAFT_UB"
-      --spec-draft-n-max "$DRAFT_N"
-      --spec-draft-p-min 0
-      -ctkd "$CTKD"
-      -ctvd "$CTVD"
-    )
-    if (( OTD_DRAFT_EMBD == 1 )); then CMD+=(-otd "draft_embd.weight=CPU"); fi
-    if [[ -n "$DRAFT_POLL" ]]; then CMD+=(--spec-draft-poll "$DRAFT_POLL"); fi
-    if [[ -n "$DRAFT_POLL_BATCH" ]]; then CMD+=(--spec-draft-poll-batch "$DRAFT_POLL_BATCH"); fi
-    if (( SPEC_RS_SEQ > 0 )); then CMD+=(--spec-rs-seq "$SPEC_RS_SEQ"); fi
-  fi
-fi
-
-if (( ${#EXTRA_ARGS[@]} > 0 )); then
-  CMD+=("${EXTRA_ARGS[@]}")
-fi
+# CMD was already assembled and validated (including EXTRA_ARGS) before pre-flight.
 
 # Pre-flight launch banner (6 lines)
 if (( USE_DRAFT == 1 )); then

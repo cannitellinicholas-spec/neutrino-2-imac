@@ -1,0 +1,45 @@
+--- a/src/models/inkling2.cpp
++++ b/src/models/inkling2.cpp
+@@ -567,6 +567,24 @@
+             ggml_build_forward_expand(gf, res);
+         }
+ 
++        // N2-117. Building the node alone does not schedule it ahead of the convolutions.
++        static const bool early_bias = [] {
++            const char * value = std::getenv("LLAMA_INKLING2_EARLY_BIAS");
++            return value && value[0] == '1' && value[1] == '\0';
++        }();
++        auto relative_clip = [&]() {
++            return clip(ggml_reshape_3d(ctx0, Rcur, hparams.n_relative, n_head, n_tokens), layer.attn_rel_clip, hparams.f_relative_clip, is_swa ? nullptr : tau);
++        };
++        auto relative_bias = [&]() {
++            return inkling2_op(ctx0, "ggml_inkling2_bias", { layer.attn_rel_bias, Rcur, sinks }, layer.attn_rel_bias->ne[1] + 1, n_head, n_tokens);
++        };
++        ggml_tensor * bias = nullptr;
++        if (early_bias) {
++            Rcur = relative_clip();
++            bias = relative_bias();
++            ggml_build_forward_expand(gf, bias);
++        }
++
+         Kcur = convolve(Kcur, layer.attn_k_conv,
+                 is_swa ? nullptr : build_lora_mm(layer.attn_k_conv_proj, inputs[1]), state, history, recr, 0, nullptr, true);
+         Vcur = convolve(Vcur, layer.attn_v_conv,
+@@ -575,7 +593,7 @@
+         Qcur = clip(ggml_reshape_3d(ctx0, Qcur, n_embd_head, n_head,    n_tokens), layer.attn_q_clip, hparams.f_qk_clip, is_swa ? nullptr : tau);
+         Kcur = clip(ggml_reshape_3d(ctx0, Kcur, n_embd_head, n_head_kv, n_tokens), nullptr,           hparams.f_qk_clip);
+         Vcur = ggml_rms_norm(ctx0, ggml_reshape_3d(ctx0, Vcur, n_embd_head, n_head_kv, n_tokens), hparams.f_norm_rms_eps);
+-        Rcur = clip(ggml_reshape_3d(ctx0, Rcur, hparams.n_relative, n_head, n_tokens), layer.attn_rel_clip, hparams.f_relative_clip, is_swa ? nullptr : tau);
++        if (!early_bias) { Rcur = relative_clip(); }
+ 
+         cb(Qcur, "Qcur", il);
+         cb(Kcur, "Kcur", il);
+@@ -584,7 +602,7 @@
+ 
+         // the bias by distance, zero past the end of the table, minus the sink logit t of the query:
+         // exp(s - t)/(1 + sum(exp(s - t))) = exp(s)/(exp(t) + sum(exp(s))), with a zero sink
+-        ggml_tensor * bias = inkling2_op(ctx0, "ggml_inkling2_bias", { layer.attn_rel_bias, Rcur, sinks }, layer.attn_rel_bias->ne[1] + 1, n_head, n_tokens);
++        if (!early_bias) { bias = relative_bias(); }
+ 
+         // one zero tensor per head count for the whole graph
+         ggml_tensor *& zero = zero_sinks[n_head];
